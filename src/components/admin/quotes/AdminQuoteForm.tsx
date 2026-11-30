@@ -121,6 +121,8 @@ export function AdminQuoteForm({
     });
   };
 
+  const needsWarpAddress = freightArrangement === "plastipac";
+
   const validateQuote = (): FieldErrors => {
     const next: FieldErrors = {};
     const trimmedContact = contactName.trim();
@@ -138,7 +140,12 @@ export function AdminQuoteForm({
     if (trimmedEmail && !isValidEmail(trimmedEmail)) {
       next.email = "Enter a valid email address.";
     }
-    if (shippingZip.trim() && !zipDigits) {
+    if (needsWarpAddress) {
+      if (!zipDigits) {
+        next.shippingZip =
+          "No hay dirección / ZIP. Agrégalo para que Warp cotice el envío.";
+      }
+    } else if (shippingZip.trim() && !zipDigits) {
       next.shippingZip = "Enter a valid 5-digit ZIP, or leave blank.";
     }
     const until = new Date(`${validUntil}T23:59:59`);
@@ -168,10 +175,6 @@ export function AdminQuoteForm({
     shipping: billedFreight,
     taxExempt,
   });
-  const suggestedFreight =
-    freightPreview?.freightSummary?.mode === "customer_arranged"
-      ? Number(freightPreview.freightSummary.suggestedAmount || 0)
-      : null;
 
   const onSelectCustomer = (id: string) => {
     setCustomerUserId(id);
@@ -211,6 +214,16 @@ export function AdminQuoteForm({
   };
 
   const runFreightPreview = () => {
+    if (needsWarpAddress && !shippingZip.match(/\d{5}/)?.[0]) {
+      setFieldErrors((current) => ({
+        ...current,
+        shippingZip:
+          "No hay dirección / ZIP. Agrégalo para que Warp cotice el envío.",
+      }));
+      toast.error("No hay dirección / ZIP para calcular el envío.");
+      return;
+    }
+
     startTransition(async () => {
       const result = await previewSalesQuoteFreight({
         companyName,
@@ -285,7 +298,7 @@ export function AdminQuoteForm({
           serverErrors.phone = message;
         } else if (/email/i.test(message)) {
           serverErrors.email = message;
-        } else if (/zip/i.test(message)) {
+        } else if (/zip|dirección|direccion/i.test(message)) {
           serverErrors.shippingZip = message;
         } else if (/valid/i.test(message)) {
           serverErrors.validUntil = message;
@@ -307,9 +320,9 @@ export function AdminQuoteForm({
       <div>
         <h1 className="text-2xl font-black tracking-tight text-slate-900">New Sales Quote</h1>
         <p className="mt-1 text-sm text-slate-600">
-          For prospects you only need a contact name or phone. Company, email, and ZIP are optional
-          until you have them. Free Local Delivery still uses the live 3+ pallet Houston/RGV rule when
-          a ZIP is entered.
+          Contact name or phone is enough for a prospect. ZIP is required only when Plastipac /
+          Warp calculates freight. If the customer arranges shipping, ZIP is optional and no
+          freight quote is needed.
         </p>
       </div>
 
@@ -413,16 +426,35 @@ export function AdminQuoteForm({
             type="email"
           />
           <Field
-            label="Shipping ZIP (optional)"
+            label={
+              needsWarpAddress
+                ? "Shipping ZIP (required for Warp)"
+                : "Shipping ZIP (optional)"
+            }
             value={shippingZip}
             error={fieldErrors.shippingZip}
             onChange={(value) => {
               setShippingZip(value);
               clearFieldError("shippingZip");
+              setFreightPreview(null);
             }}
           />
-          <Field label="City (optional)" value={shippingCity} onChange={setShippingCity} />
-          <Field label="State (optional)" value={shippingState} onChange={setShippingState} />
+          <Field
+            label={needsWarpAddress ? "City" : "City (optional)"}
+            value={shippingCity}
+            onChange={(value) => {
+              setShippingCity(value);
+              setFreightPreview(null);
+            }}
+          />
+          <Field
+            label={needsWarpAddress ? "State" : "State (optional)"}
+            value={shippingState}
+            onChange={(value) => {
+              setShippingState(value);
+              setFreightPreview(null);
+            }}
+          />
           <label className="block text-sm">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Payment terms
@@ -638,19 +670,21 @@ export function AdminQuoteForm({
               Freight & totals
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              Choose who books the truck. Customer-arranged still pulls a Warp LTL
-              suggestion on this same quote sheet (not billed by Plastipac).
+              Si Warp cotiza el envío, se necesita ZIP y se calcula aquí. Si el cliente
+              arregla el flete, no hace falta dirección ni cotización de envío.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={pending || lines.length === 0}
-            onClick={runFreightPreview}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-          >
-            {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-            Preview freight
-          </button>
+          {freightArrangement === "plastipac" ? (
+            <button
+              type="button"
+              disabled={pending || lines.length === 0}
+              onClick={runFreightPreview}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              Calcular envío (Warp)
+            </button>
+          ) : null}
         </div>
 
         <fieldset className="space-y-2">
@@ -666,12 +700,15 @@ export function AdminQuoteForm({
               onChange={() => {
                 setFreightArrangement("plastipac");
                 setFreightPreview(null);
+                clearFieldError("shippingZip");
               }}
             />
             <span>
-              <span className="font-bold text-slate-900">Plastipac arranges freight</span>
+              <span className="font-bold text-slate-900">
+                Warp cotiza el envío (Plastipac)
+              </span>
               <span className="block text-xs text-slate-500 mt-0.5">
-                Free Local (when eligible) or Warp LTL included in quote / checkout path.
+                Requiere ZIP. Calcula Free Local (si aplica) o Warp LTL.
               </span>
             </span>
           </label>
@@ -684,59 +721,49 @@ export function AdminQuoteForm({
               onChange={() => {
                 setFreightArrangement("customer");
                 setFreightPreview(null);
+                clearFieldError("shippingZip");
               }}
             />
             <span>
               <span className="font-bold text-slate-900">
-                Customer arranges freight (suggested Warp rate)
+                Cliente arregla el flete (sin cotizar envío)
               </span>
               <span className="block text-xs text-slate-500 mt-0.5">
-                Freight is not billed by us. Same PDF shows a Warp LTL market suggestion
-                for the customer.
+                No se calcula Warp. ZIP / dirección no son obligatorios.
               </span>
             </span>
           </label>
         </fieldset>
 
-        <label className="block text-sm max-w-xs">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            {freightArrangement === "customer"
-              ? "Suggested freight override (USD)"
-              : "Freight override (USD)"}
-          </span>
-          <input
-            type="number"
-            min={0}
-            step={0.01}
-            value={shippingOverride}
-            onChange={(event) => {
-              setShippingOverride(event.target.value);
-              setFreightPreview(null);
-            }}
-            placeholder={freightArrangement === "customer" ? "Warp auto" : "Auto"}
-            className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
-          />
-        </label>
+        {freightArrangement === "plastipac" ? (
+          <label className="block text-sm max-w-xs">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Freight override (USD)
+            </span>
+            <input
+              type="number"
+              min={0}
+              step={0.01}
+              value={shippingOverride}
+              onChange={(event) => {
+                setShippingOverride(event.target.value);
+                setFreightPreview(null);
+              }}
+              placeholder="Auto (Warp / Free Local)"
+              className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
+            />
+          </label>
+        ) : null}
 
-        {freightPreview ? (
+        {freightPreview && freightArrangement === "plastipac" ? (
           <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-700 space-y-1">
             <p>
               <span className="font-semibold">Method:</span> {freightPreview.shippingMethod}
             </p>
-            {freightPreview.freightSummary?.mode === "customer_arranged" ? (
-              <p>
-                <span className="font-semibold">Suggested Warp LTL:</span>{" "}
-                {money(Number(freightPreview.freightSummary.suggestedAmount || 0))}
-                {freightPreview.freightSummary.suggestedLabel
-                  ? ` · ${freightPreview.freightSummary.suggestedLabel}`
-                  : ""}
-              </p>
-            ) : (
-              <p>
-                <span className="font-semibold">Freight on quote:</span>{" "}
-                {money(freightPreview.shippingAmount)}
-              </p>
-            )}
+            <p>
+              <span className="font-semibold">Freight on quote:</span>{" "}
+              {money(freightPreview.shippingAmount)}
+            </p>
             <p>
               <span className="font-semibold">Pallets:</span>{" "}
               {freightPreview.palletCount.toFixed(2)} ·{" "}
@@ -751,13 +778,11 @@ export function AdminQuoteForm({
           <Row label="Discount" value={`-${money(liveTotals.discount)}`} />
           <Row
             label={
-              freightArrangement === "customer" ? "Freight (not by Plastipac)" : "Freight"
+              freightArrangement === "customer" ? "Freight (cliente)" : "Freight"
             }
             value={
               freightArrangement === "customer"
-                ? suggestedFreight != null
-                  ? `Suggested ${money(suggestedFreight)}`
-                  : "Preview Warp"
+                ? "No cotizado"
                 : money(liveTotals.shipping)
             }
           />
@@ -766,7 +791,7 @@ export function AdminQuoteForm({
           <p className="text-[11px] text-slate-500 pt-1">
             Est. pallets: {liveTotals.palletCount.toFixed(2)}
             {freightArrangement === "customer"
-              ? " · Quote total is merchandise only"
+              ? " · Solo mercancía (sin envío)"
               : ""}
           </p>
         </div>

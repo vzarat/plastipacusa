@@ -241,8 +241,9 @@ export async function buildSalesQuotePdfBuffer(input: {
   const centerX = PAGE_WIDTH / 2;
 
   // --- Header ---
+  // Example quote logo spans ~494pt (~80% of letter width). Match that scale.
   if (logo) {
-    const logoW = 210;
+    const logoW = Math.min(500, CONTENT_WIDTH);
     const logoH = (logo.height / logo.width) * logoW;
     page.drawImage(logo, {
       x: centerX - logoW / 2,
@@ -250,38 +251,45 @@ export async function buildSalesQuotePdfBuffer(input: {
       width: logoW,
       height: logoH,
     });
-    y -= logoH + 8;
+    y -= logoH + 4;
   } else {
-    drawText(page, "Plastipac USA LLC", centerX, y - 18, bold, 18, BLACK, {
+    drawText(page, "Plastipac USA LLC", centerX, y - 22, bold, 22, BLACK, {
       align: "center",
     });
-    y -= 28;
+    y -= 34;
+    drawText(
+      page,
+      "EXPERT MANUFACTURER OF STRETCH FILM",
+      centerX,
+      y,
+      bold,
+      11,
+      BLACK,
+      { align: "center" }
+    );
+    y -= 14;
   }
 
+  // Contact lines under the logo (slogan is already inside logo-quote.png)
   y = drawCenteredLines(
     page,
     [
       {
-        text: "EXPERT MANUFACTURER OF STRETCH FILM",
-        font: bold,
-        size: 10,
-      },
-      {
         text: "Ph: (956) 400-3683 // (956) 400-6563",
         font,
-        size: 8,
+        size: 9,
         color: MUTED,
       },
       {
         text: "Email: sales@plastipacusa.com // sales01@plastipacusa.com",
         font,
-        size: 8,
+        size: 9,
         color: MUTED,
       },
       {
         text: "Website: www.plastipacusa.com",
         font,
-        size: 8,
+        size: 9,
         color: MUTED,
       },
     ],
@@ -290,7 +298,7 @@ export async function buildSalesQuotePdfBuffer(input: {
     12
   );
 
-  y -= 10;
+  y -= 8;
 
   // --- CLIENT / DATE boxes ---
   const gap = 28;
@@ -332,7 +340,7 @@ export async function buildSalesQuotePdfBuffer(input: {
   const tableRight = MARGIN_X + CONTENT_WIDTH;
   const headerH = 18;
   const rowH = 28;
-  const minBodyRows = Math.max(8, quote.items.length);
+  const minBodyRows = Math.max(6, quote.items.length);
   const bodyH = minBodyRows * rowH;
   const tableTop = y;
   const tableBottom = y - headerH - bodyH;

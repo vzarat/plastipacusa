@@ -100,8 +100,18 @@ async function resolveFreightForDraft(input: {
 }> {
   const customerArranged = input.freightArrangement === "customer";
 
+  // Customer arranges freight: no Warp quote and no address required.
+  if (customerArranged) {
+    return asCustomerArrangedSuggestion({
+      suggestedAmount: 0,
+      suggestedLabel: "Customer arranges freight — shipping not quoted",
+      shippingQuoteId: null,
+      weightLbs: 0,
+      pieces: [],
+    });
+  }
+
   if (
-    !customerArranged &&
     input.shippingAmountOverride != null &&
     Number.isFinite(Number(input.shippingAmountOverride))
   ) {
@@ -154,55 +164,27 @@ async function resolveFreightForDraft(input: {
   }));
 
   // Free local only when Plastipac arranges delivery.
-  if (!customerArranged) {
-    const eligibility = evalShippingEligibility(zip, city, state, boxes, rolls);
-    if (eligibility.freeDeliveryEligible) {
-      const localOption =
-        eligibility.options.find((option) => option.id === "houston-friday") ||
-        eligibility.options.find((option) => option.id === "rgv-express") ||
-        eligibility.options[0];
-      return {
-        shippingAmount: 0,
-        shippingMethod: localOption?.label || FREE_LOCAL_DELIVERY_LABEL,
-        shippingQuoteId: localOption?.id || "rgv-local",
-        weightLbs,
-        freightSummary: {
-          mode: "free_local",
-          label: localOption?.label || FREE_LOCAL_DELIVERY_LABEL,
-          quoteId: localOption?.id || null,
-          pieces: summaryPieces,
-        },
-      };
-    }
-  }
-
-  if (
-    customerArranged &&
-    input.shippingAmountOverride != null &&
-    Number.isFinite(Number(input.shippingAmountOverride))
-  ) {
-    const amount = Math.max(0, Number(input.shippingAmountOverride));
-    const suggestedLabel =
-      input.shippingMethodOverride || `Manual LTL suggestion · $${amount.toFixed(2)}`;
-    return asCustomerArrangedSuggestion({
-      suggestedAmount: amount,
-      suggestedLabel,
-      shippingQuoteId: null,
+  const eligibility = evalShippingEligibility(zip, city, state, boxes, rolls);
+  if (eligibility.freeDeliveryEligible) {
+    const localOption =
+      eligibility.options.find((option) => option.id === "houston-friday") ||
+      eligibility.options.find((option) => option.id === "rgv-express") ||
+      eligibility.options[0];
+    return {
+      shippingAmount: 0,
+      shippingMethod: localOption?.label || FREE_LOCAL_DELIVERY_LABEL,
+      shippingQuoteId: localOption?.id || "rgv-local",
       weightLbs,
-      pieces: summaryPieces,
-    });
+      freightSummary: {
+        mode: "free_local",
+        label: localOption?.label || FREE_LOCAL_DELIVERY_LABEL,
+        quoteId: localOption?.id || null,
+        pieces: summaryPieces,
+      },
+    };
   }
 
   if (!zip || weightLbs <= 0 || freightPieces.length === 0) {
-    if (customerArranged) {
-      return asCustomerArrangedSuggestion({
-        suggestedAmount: 0,
-        suggestedLabel: "Warp LTL TBD — add ZIP / package weights",
-        shippingQuoteId: null,
-        weightLbs,
-        pieces: summaryPieces,
-      });
-    }
     return {
       shippingAmount: 0,
       shippingMethod: "Freight TBD — add ZIP / package weights",
@@ -228,15 +210,6 @@ async function resolveFreightForDraft(input: {
     });
     const cheapest = [...(market.options || [])].sort((a, b) => a.price - b.price)[0];
     if (!cheapest) {
-      if (customerArranged) {
-        return asCustomerArrangedSuggestion({
-          suggestedAmount: 0,
-          suggestedLabel: "No LTL carriers returned from Warp",
-          shippingQuoteId: null,
-          weightLbs,
-          pieces: summaryPieces,
-        });
-      }
       return {
         shippingAmount: 0,
         shippingMethod: "No LTL carriers returned",
@@ -251,18 +224,6 @@ async function resolveFreightForDraft(input: {
     }
 
     const warpLabel = `${cheapest.carrierName} · ${cheapest.serviceLevel}`;
-    if (customerArranged) {
-      return asCustomerArrangedSuggestion({
-        suggestedAmount: cheapest.price,
-        suggestedLabel: `${warpLabel} · $${cheapest.price.toFixed(2)}`,
-        shippingQuoteId: cheapest.quoteId,
-        weightLbs,
-        carrierName: cheapest.carrierName,
-        transitDays: cheapest.transitDays,
-        pieces: summaryPieces,
-      });
-    }
-
     return {
       shippingAmount: cheapest.price,
       shippingMethod: warpLabel,
@@ -282,15 +243,6 @@ async function resolveFreightForDraft(input: {
       "[sales-quotes] warp freight failed",
       error instanceof Error ? error.message : error
     );
-    if (customerArranged) {
-      return asCustomerArrangedSuggestion({
-        suggestedAmount: 0,
-        suggestedLabel: "Warp freight quote unavailable",
-        shippingQuoteId: null,
-        weightLbs,
-        pieces: summaryPieces,
-      });
-    }
     return {
       shippingAmount: 0,
       shippingMethod: "Freight quote unavailable",
@@ -391,14 +343,25 @@ export async function previewSalesQuoteFreight(
     if (lines.length === 0) {
       return { success: false, error: "Add at least one product line." };
     }
+    const freightArrangement =
+      input.freightArrangement === "customer" ? "customer" : "plastipac";
+    const shippingZip =
+      String(input.shippingZip || "").match(/\d{5}/)?.[0] || "";
+    if (freightArrangement === "plastipac" && !shippingZip) {
+      return {
+        success: false,
+        error:
+          "No hay dirección / ZIP. Agrégalo para que Warp cotice el envío.",
+      };
+    }
     const freight = await resolveFreightForDraft({
       items: lines,
-      shippingZip: input.shippingZip || "",
+      shippingZip,
       shippingCity: input.shippingCity,
       shippingState: input.shippingState,
       shippingAmountOverride: input.shippingAmountOverride,
       shippingMethodOverride: input.shippingMethodOverride,
-      freightArrangement: input.freightArrangement,
+      freightArrangement,
     });
     const totals = salesQuoteTotals({
       lines,
@@ -432,7 +395,10 @@ export async function createSalesQuote(
   const contactName = String(input.contactName || "").trim();
   const phone = String(input.phone || "").trim();
   const shippingZip = String(input.shippingZip || "").match(/\d{5}/)?.[0] || "";
-  // Prospects often only have a name and phone — keep company / email / ZIP optional.
+  const freightArrangement =
+    input.freightArrangement === "customer" ? "customer" : "plastipac";
+  // Prospects often only have a name and phone — keep company / email optional.
+  // ZIP is required only when Warp / Plastipac calculates freight.
   if (!contactName && !phone) {
     return {
       success: false,
@@ -441,6 +407,13 @@ export async function createSalesQuote(
   }
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { success: false, error: "Email address looks invalid." };
+  }
+  if (freightArrangement === "plastipac" && !shippingZip) {
+    return {
+      success: false,
+      error:
+        "No hay dirección / ZIP. Agrégalo para que Warp cotice el envío.",
+    };
   }
 
   const lines = priceSalesQuoteLines(input.items || []);
@@ -461,7 +434,7 @@ export async function createSalesQuote(
       shippingState: input.shippingState,
       shippingAmountOverride: input.shippingAmountOverride,
       shippingMethodOverride: input.shippingMethodOverride,
-      freightArrangement: input.freightArrangement,
+      freightArrangement,
     });
     const totals = salesQuoteTotals({
       lines,
