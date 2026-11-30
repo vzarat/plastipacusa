@@ -12,51 +12,45 @@ import type { SalesQuoteRecord } from "./types";
 
 const PAGE_WIDTH = 612;
 const PAGE_HEIGHT = 792;
-const MARGIN = 40;
-const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
+const MARGIN_X = 36;
+const MARGIN_TOP = 28;
+const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2;
 
-const COLOR = {
-  ink: rgb(0.06, 0.09, 0.16),
-  muted: rgb(0.28, 0.33, 0.41),
-  soft: rgb(0.39, 0.45, 0.55),
-  brand: rgb(0.01, 0.41, 0.63),
-  line: rgb(0.8, 0.84, 0.88),
-  row: rgb(0.95, 0.96, 0.98),
-  noticeBg: rgb(0.97, 0.98, 0.99),
-};
+const BLACK = rgb(0, 0, 0);
+const WHITE = rgb(1, 1, 1);
+const LINK_BLUE = rgb(0.05, 0.33, 0.78);
+const MUTED = rgb(0.25, 0.25, 0.25);
 
 function money(amount: number): string {
-  return `$${Number(amount || 0).toLocaleString("en-US", {
+  return `$ ${Number(amount || 0).toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 }
 
-function termsLabel(terms: string): string {
-  return terms === "net_30" ? "Net 30 (approved credit)" : "Prepayment required";
-}
-
-function formatIssuedAt(iso?: string | null): string {
+function formatQuoteDate(iso?: string | null): string {
   const date = iso ? new Date(iso) : new Date();
-  return date.toLocaleString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-    timeZoneName: "short",
-  });
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const yyyy = date.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
 }
 
-function linePackageLabel(line: SalesQuoteRecord["items"][number]): string {
+function paymentTermsNote(terms: string): string {
+  return terms === "net_30" ? "NET 30 (APPROVED CREDIT)" : "CASH IN ADVANCE";
+}
+
+function lineDescription(line: SalesQuoteRecord["items"][number]): string[] {
+  const title = (line.productName || line.sku || "").trim();
+  const detailParts: string[] = [];
   if (line.application === "machine") {
-    return `${line.tierLabel} · ${line.rollsPerPackage} rolls`;
+    detailParts.push(`${line.tierLabel} · ${line.rollsPerPackage} rolls`);
+  } else if (line.boxesPerPackage > 1) {
+    detailParts.push(`${line.tierLabel} · ${line.boxesPerPackage} boxes`);
+  } else {
+    detailParts.push(`${line.tierLabel} · 1 box`);
   }
-  if (line.boxesPerPackage > 1) {
-    return `${line.tierLabel} · ${line.boxesPerPackage} boxes`;
-  }
-  return `${line.tierLabel} · 1 box`;
+  return [title, detailParts.join(" ")].filter(Boolean);
 }
 
 function logoBytes(): Uint8Array | null {
@@ -76,23 +70,32 @@ function drawText(
   y: number,
   font: PDFFont,
   size: number,
-  color = COLOR.ink,
-  options?: { maxWidth?: number; align?: "left" | "right" }
+  color = BLACK,
+  options?: { maxWidth?: number; align?: "left" | "center" | "right" }
 ) {
   let value = text || "";
   if (options?.maxWidth) {
-    while (value.length > 3 && font.widthOfTextAtSize(value, size) > options.maxWidth) {
+    while (
+      value.length > 3 &&
+      font.widthOfTextAtSize(value, size) > options.maxWidth
+    ) {
       value = `${value.slice(0, -4)}…`;
     }
   }
   const width = font.widthOfTextAtSize(value, size);
-  const drawX =
-    options?.align === "right" ? x - width : x;
+  let drawX = x;
+  if (options?.align === "right") drawX = x - width;
+  if (options?.align === "center") drawX = x - width / 2;
   page.drawText(value, { x: drawX, y, size, font, color });
   return width;
 }
 
-function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
+function wrapText(
+  text: string,
+  font: PDFFont,
+  size: number,
+  maxWidth: number
+): string[] {
   const words = (text || "").split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const lines: string[] = [];
@@ -110,6 +113,96 @@ function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): 
   return lines;
 }
 
+function drawCenteredLines(
+  page: PDFPage,
+  lines: Array<{ text: string; font: PDFFont; size: number; color?: ReturnType<typeof rgb> }>,
+  centerX: number,
+  startY: number,
+  gap: number
+) {
+  let y = startY;
+  for (const line of lines) {
+    drawText(page, line.text, centerX, y, line.font, line.size, line.color || BLACK, {
+      align: "center",
+    });
+    y -= gap;
+  }
+  return y;
+}
+
+function drawLabeledBox(
+  page: PDFPage,
+  font: PDFFont,
+  bold: PDFFont,
+  x: number,
+  topY: number,
+  width: number,
+  rows: Array<{ label: string; value: string }>
+) {
+  const labelH = 16;
+  const valueH = 20;
+  let y = topY;
+
+  for (const row of rows) {
+    // Label strip
+    page.drawRectangle({
+      x,
+      y: y - labelH,
+      width,
+      height: labelH,
+      color: BLACK,
+    });
+    drawText(page, row.label, x + 6, y - 12, bold, 9, WHITE);
+
+    // Value strip (same black panel style as the sample quote)
+    page.drawRectangle({
+      x,
+      y: y - labelH - valueH,
+      width,
+      height: valueH,
+      color: BLACK,
+    });
+    // Thin white divider between label and value
+    page.drawLine({
+      start: { x, y: y - labelH },
+      end: { x: x + width, y: y - labelH },
+      thickness: 0.75,
+      color: WHITE,
+    });
+    drawText(
+      page,
+      row.value || "—",
+      x + width / 2,
+      y - labelH - 14,
+      bold,
+      10,
+      WHITE,
+      { align: "center", maxWidth: width - 12 }
+    );
+    // Hairline under value before next label
+    page.drawLine({
+      start: { x, y: y - labelH - valueH },
+      end: { x: x + width, y: y - labelH - valueH },
+      thickness: 0.75,
+      color: WHITE,
+    });
+    y -= labelH + valueH;
+  }
+
+  // Outer white hairline so stacked black blocks read as bordered boxes
+  const totalH = rows.length * (labelH + valueH);
+  page.drawRectangle({
+    x,
+    y: topY - totalH,
+    width,
+    height: totalH,
+    borderColor: BLACK,
+    borderWidth: 1.25,
+  });
+
+  return y;
+}
+
 export async function buildSalesQuotePdfBuffer(input: {
   quote: SalesQuoteRecord;
   acceptUrl: string;
@@ -117,18 +210,13 @@ export async function buildSalesQuotePdfBuffer(input: {
 }): Promise<Buffer> {
   const { quote, acceptUrl } = input;
   const merchandiseTotal = quoteMerchandiseTotal(quote);
-  const issuedLabel = formatIssuedAt(
-    input.issuedAt || quote.updatedAt || quote.createdAt
+  const issuedDate = formatQuoteDate(
+    input.issuedAt || quote.sentAt || quote.updatedAt || quote.createdAt
   );
-  const validUntil = new Date(quote.validUntil).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
 
   const pdf = await PDFDocument.create();
-  pdf.setTitle(`${quote.quoteNumber} — Plastipac USA`);
-  pdf.setAuthor("Plastipac USA");
+  pdf.setTitle(`${quote.quoteNumber} — Plastipac USA LLC`);
+  pdf.setAuthor("Plastipac USA LLC");
   pdf.setSubject(
     `Sales quote for ${
       quote.companyName || quote.contactName || quote.phone || "prospect"
@@ -148,421 +236,357 @@ export async function buildSalesQuotePdfBuffer(input: {
     }
   }
 
-  let page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-  let y = PAGE_HEIGHT - MARGIN;
+  const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+  let y = PAGE_HEIGHT - MARGIN_TOP;
+  const centerX = PAGE_WIDTH / 2;
 
-  const ensureSpace = (needed: number) => {
-    if (y - needed < MARGIN + 56) {
-      drawFooter(page, font, acceptUrl);
-      page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-      y = PAGE_HEIGHT - MARGIN;
-    }
-  };
-
-  // Header
+  // --- Header ---
   if (logo) {
-    const logoW = 168;
+    const logoW = 210;
     const logoH = (logo.height / logo.width) * logoW;
     page.drawImage(logo, {
-      x: MARGIN,
+      x: centerX - logoW / 2,
       y: y - logoH,
       width: logoW,
       height: logoH,
     });
+    y -= logoH + 8;
   } else {
-    drawText(page, "Plastipac USA", MARGIN, y - 18, bold, 16, COLOR.brand);
+    drawText(page, "Plastipac USA LLC", centerX, y - 18, bold, 18, BLACK, {
+      align: "center",
+    });
+    y -= 28;
   }
 
-  drawText(page, "SALES QUOTE", PAGE_WIDTH - MARGIN, y - 14, bold, 13, COLOR.ink, {
-    align: "right",
-  });
-  drawText(page, quote.quoteNumber, PAGE_WIDTH - MARGIN, y - 28, font, 8, COLOR.muted, {
-    align: "right",
-  });
-  drawText(
+  y = drawCenteredLines(
     page,
-    `Issued: ${issuedLabel}`,
-    PAGE_WIDTH - MARGIN,
-    y - 40,
-    font,
-    8,
-    COLOR.muted,
-    { align: "right" }
-  );
-  drawText(
-    page,
-    `Valid through ${validUntil}`,
-    PAGE_WIDTH - MARGIN,
-    y - 52,
-    font,
-    8,
-    COLOR.muted,
-    { align: "right" }
-  );
-  drawText(
-    page,
-    termsLabel(quote.paymentTerms),
-    PAGE_WIDTH - MARGIN,
-    y - 64,
-    font,
-    8,
-    COLOR.muted,
-    { align: "right" }
-  );
-
-  y -= 78;
-  drawText(
-    page,
-    "Industrial stretch film · Manual & Automatic",
-    MARGIN,
+    [
+      {
+        text: "EXPERT MANUFACTURER OF STRETCH FILM",
+        font: bold,
+        size: 10,
+      },
+      {
+        text: "Ph: (956) 400-3683 // (956) 400-6563",
+        font,
+        size: 8,
+        color: MUTED,
+      },
+      {
+        text: "Email: sales@plastipacusa.com // sales01@plastipacusa.com",
+        font,
+        size: 8,
+        color: MUTED,
+      },
+      {
+        text: "Website: www.plastipacusa.com",
+        font,
+        size: 8,
+        color: MUTED,
+      },
+    ],
+    centerX,
     y,
-    font,
-    8,
-    COLOR.soft
-  );
-  y -= 12;
-  drawText(
-    page,
-    "contact@plastipacusa.com · plastipacusa.com",
-    MARGIN,
-    y,
-    font,
-    8,
-    COLOR.soft
+    12
   );
 
-  y -= 14;
-  page.drawLine({
-    start: { x: MARGIN, y },
-    end: { x: PAGE_WIDTH - MARGIN, y },
-    thickness: 2,
-    color: COLOR.brand,
-  });
+  y -= 10;
 
-  y -= 22;
-  const colLeft = MARGIN;
-  const colRight = MARGIN + CONTENT_WIDTH / 2 + 10;
-  const colWidth = CONTENT_WIDTH / 2 - 12;
+  // --- CLIENT / DATE boxes ---
+  const gap = 28;
+  const boxW = (CONTENT_WIDTH - gap) / 2;
+  const leftX = MARGIN_X;
+  const rightX = MARGIN_X + boxW + gap;
+  const boxTop = y;
 
-  drawText(page, "PREPARED FOR", colLeft, y, bold, 9, COLOR.brand);
-  drawText(page, "QUOTE SCOPE", colRight, y, bold, 9, COLOR.brand);
-
-  let leftY = y - 14;
-  let rightY = y - 14;
-
-  const preparedForTitle =
+  const clientName =
     quote.companyName?.trim() ||
     quote.contactName?.trim() ||
     quote.phone?.trim() ||
-    "Prospect";
-  drawText(page, preparedForTitle, colLeft, leftY, bold, 10, COLOR.ink, {
-    maxWidth: colWidth,
-  });
-  leftY -= 14;
+    "—";
+  const attName =
+    quote.contactName?.trim() ||
+    (quote.companyName?.trim() ? "" : quote.phone?.trim()) ||
+    "—";
 
-  if (quote.companyName?.trim() && quote.contactName?.trim()) {
-    drawText(page, quote.contactName, colLeft, leftY, font, 8, COLOR.muted, {
-      maxWidth: colWidth,
-    });
-    leftY -= 12;
-  }
-  if (quote.email?.trim()) {
-    drawText(page, quote.email, colLeft, leftY, font, 8, COLOR.muted, {
-      maxWidth: colWidth,
-    });
-    leftY -= 12;
-  }
-  if (quote.phone?.trim()) {
-    drawText(page, quote.phone, colLeft, leftY, font, 8, COLOR.muted, {
-      maxWidth: colWidth,
-    });
-    leftY -= 12;
-  }
-  if (quote.shippingZip?.trim()) {
-    drawText(
-      page,
-      `Ship ZIP ${quote.shippingZip}${
-        quote.shippingCity ? ` · ${quote.shippingCity}` : ""
-      }${quote.shippingState ? `, ${quote.shippingState}` : ""}`,
-      colLeft,
-      leftY,
-      font,
-      8,
-      COLOR.muted,
-      { maxWidth: colWidth }
-    );
-    leftY -= 12;
-  }
+  const leftBottom = drawLabeledBox(page, font, bold, leftX, boxTop, boxW, [
+    { label: "CLIENT:", value: clientName.toUpperCase() },
+    { label: "ATT:", value: (attName || "—").toUpperCase() },
+  ]);
+  const rightBottom = drawLabeledBox(page, font, bold, rightX, boxTop, boxW, [
+    { label: "DATE:", value: issuedDate },
+    { label: "QUOTE:", value: quote.quoteNumber },
+  ]);
 
-  const customerArranged =
-    quote.freightSummary?.mode === "customer_arranged";
-  const scopeLines = wrapText(
-    customerArranged
-      ? "Merchandise pricing on this quote. Customer arranges freight — see Warp LTL suggestion below."
-      : "Merchandise only — shipping and sales tax are calculated at checkout.",
-    font,
-    8,
-    colWidth
-  );
-  for (const line of scopeLines) {
-    drawText(page, line, colRight, rightY, font, 8, COLOR.muted, {
-      maxWidth: colWidth,
-    });
-    rightY -= 11;
-  }
-  rightY -= 4;
-  drawText(
-    page,
-    `Est. pallets: ${Number(quote.palletCount || 0).toFixed(2)}`,
-    colRight,
-    rightY,
-    font,
-    8,
-    COLOR.muted,
-    { maxWidth: colWidth }
-  );
-  rightY -= 12;
-  if (Number(quote.weightLbs || 0) > 0) {
-    drawText(
-      page,
-      `Est. product weight: ${Number(quote.weightLbs || 0).toLocaleString("en-US")} lbs`,
-      colRight,
-      rightY,
-      font,
-      8,
-      COLOR.muted,
-      { maxWidth: colWidth }
-    );
-    rightY -= 12;
-  }
+  y = Math.min(leftBottom, rightBottom) - 16;
 
-  y = Math.min(leftY, rightY) - 14;
-  drawText(page, "LINE ITEMS", MARGIN, y, bold, 9, COLOR.brand);
-  y -= 8;
-
+  // --- Line items table ---
   const cols = {
-    desc: MARGIN + 4,
-    sku: MARGIN + CONTENT_WIDTH * 0.42,
-    qty: MARGIN + CONTENT_WIDTH * 0.62,
-    unit: MARGIN + CONTENT_WIDTH * 0.72,
-    total: PAGE_WIDTH - MARGIN - 4,
+    qty: { x: MARGIN_X, w: 42 },
+    part: { x: MARGIN_X + 42, w: 88 },
+    desc: { x: MARGIN_X + 130, w: 230 },
+    um: { x: MARGIN_X + 360, w: 36 },
+    unit: { x: MARGIN_X + 396, w: 78 },
+    sub: { x: MARGIN_X + 474, w: CONTENT_WIDTH - 474 },
   };
+  const tableRight = MARGIN_X + CONTENT_WIDTH;
+  const headerH = 18;
+  const rowH = 28;
+  const minBodyRows = Math.max(8, quote.items.length);
+  const bodyH = minBodyRows * rowH;
+  const tableTop = y;
+  const tableBottom = y - headerH - bodyH;
 
+  // Outer border + header
   page.drawRectangle({
-    x: MARGIN,
-    y: y - 14,
+    x: MARGIN_X,
+    y: tableBottom,
     width: CONTENT_WIDTH,
-    height: 18,
-    color: COLOR.row,
+    height: headerH + bodyH,
+    borderColor: BLACK,
+    borderWidth: 1.25,
   });
-  drawText(page, "Description", cols.desc, y - 8, bold, 8, COLOR.muted);
-  drawText(page, "SKU", cols.sku, y - 8, bold, 8, COLOR.muted);
-  drawText(page, "Qty", cols.qty + 36, y - 8, bold, 8, COLOR.muted, {
-    align: "right",
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: tableTop - headerH,
+    width: CONTENT_WIDTH,
+    height: headerH,
+    color: BLACK,
   });
-  drawText(page, "Unit", cols.unit + 48, y - 8, bold, 8, COLOR.muted, {
-    align: "right",
-  });
-  drawText(page, "Total", cols.total, y - 8, bold, 8, COLOR.muted, {
-    align: "right",
-  });
-  y -= 20;
 
-  for (const line of quote.items) {
-    ensureSpace(34);
-    drawText(page, line.productName || line.sku, cols.desc, y, font, 8, COLOR.ink, {
-      maxWidth: cols.sku - cols.desc - 8,
-    });
-    drawText(page, line.sku, cols.sku, y, font, 8, COLOR.ink, {
-      maxWidth: cols.qty - cols.sku - 8,
-    });
-    drawText(page, String(line.quantity), cols.qty + 36, y, font, 8, COLOR.ink, {
-      align: "right",
-    });
-    drawText(page, money(line.unitPrice), cols.unit + 48, y, font, 8, COLOR.ink, {
-      align: "right",
-    });
-    drawText(page, money(line.lineTotal), cols.total, y, font, 8, COLOR.ink, {
-      align: "right",
-    });
-    y -= 11;
-    drawText(page, linePackageLabel(line), cols.desc, y, font, 7, COLOR.soft, {
-      maxWidth: cols.sku - cols.desc - 8,
-    });
-    y -= 8;
-    page.drawLine({
-      start: { x: MARGIN, y },
-      end: { x: PAGE_WIDTH - MARGIN, y },
-      thickness: 0.5,
-      color: COLOR.line,
-    });
-    y -= 10;
+  const headers: Array<{ key: keyof typeof cols; label: string }> = [
+    { key: "qty", label: "QTY" },
+    { key: "part", label: "PART NUMBER" },
+    { key: "desc", label: "DESCRIPTION" },
+    { key: "um", label: "U/M" },
+    { key: "unit", label: "UNIT PRICE" },
+    { key: "sub", label: "SUBTOTAL" },
+  ];
+  for (const h of headers) {
+    const col = cols[h.key];
+    drawText(
+      page,
+      h.label,
+      col.x + col.w / 2,
+      tableTop - 13,
+      bold,
+      8,
+      WHITE,
+      { align: "center", maxWidth: col.w - 4 }
+    );
   }
 
-  ensureSpace(120);
-  const boxW = 210;
-  const boxX = PAGE_WIDTH - MARGIN - boxW;
-  const boxH = quote.discountAmount > 0 ? 62 : 48;
+  // Vertical column lines
+  const verticalXs = [
+    cols.part.x,
+    cols.desc.x,
+    cols.um.x,
+    cols.unit.x,
+    cols.sub.x,
+  ];
+  for (const vx of verticalXs) {
+    page.drawLine({
+      start: { x: vx, y: tableTop },
+      end: { x: vx, y: tableBottom },
+      thickness: 1,
+      color: BLACK,
+    });
+  }
+
+  // Rows
+  quote.items.forEach((line, index) => {
+    const rowTop = tableTop - headerH - index * rowH;
+    const textY = rowTop - 12;
+    const descLines = lineDescription(line);
+
+    drawText(page, String(line.quantity), cols.qty.x + cols.qty.w / 2, textY, font, 8, BLACK, {
+      align: "center",
+      maxWidth: cols.qty.w - 4,
+    });
+    drawText(
+      page,
+      line.sku || "—",
+      cols.part.x + cols.part.w / 2,
+      textY,
+      font,
+      7.5,
+      BLACK,
+      { align: "center", maxWidth: cols.part.w - 6 }
+    );
+    drawText(page, descLines[0] || "—", cols.desc.x + 3, textY, font, 7.5, BLACK, {
+      maxWidth: cols.desc.w - 6,
+    });
+    if (descLines[1]) {
+      drawText(page, descLines[1], cols.desc.x + 3, textY - 10, font, 7, BLACK, {
+        maxWidth: cols.desc.w - 6,
+      });
+    }
+    drawText(page, "EA", cols.um.x + cols.um.w / 2, textY, font, 8, BLACK, {
+      align: "center",
+    });
+    drawText(page, money(line.unitPrice), cols.unit.x + cols.unit.w - 4, textY, font, 8, BLACK, {
+      align: "right",
+      maxWidth: cols.unit.w - 6,
+    });
+    drawText(page, money(line.lineTotal), cols.sub.x + cols.sub.w - 4, textY, font, 8, BLACK, {
+      align: "right",
+      maxWidth: cols.sub.w - 6,
+    });
+  });
+
+  y = tableBottom - 4;
+
+  // Subtotal row (label in unit column area, amount in subtotal column)
+  const subtotalH = 22;
   page.drawRectangle({
-    x: boxX,
-    y: y - boxH,
-    width: boxW,
-    height: boxH,
-    borderColor: COLOR.line,
+    x: cols.unit.x,
+    y: y - subtotalH,
+    width: cols.unit.w + cols.sub.w,
+    height: subtotalH,
+    borderColor: BLACK,
     borderWidth: 1,
   });
-
-  let ty = y - 16;
-  drawText(page, "Subtotal", boxX + 10, ty, font, 9, COLOR.ink);
-  drawText(page, money(quote.subtotal), boxX + boxW - 10, ty, font, 9, COLOR.ink, {
-    align: "right",
-  });
-  if (quote.discountAmount > 0) {
-    ty -= 14;
-    drawText(page, "Discount", boxX + 10, ty, font, 9, COLOR.ink);
-    drawText(
-      page,
-      `-${money(quote.discountAmount)}`,
-      boxX + boxW - 10,
-      ty,
-      font,
-      9,
-      COLOR.ink,
-      { align: "right" }
-    );
-  }
-  ty -= 10;
   page.drawLine({
-    start: { x: boxX + 10, y: ty },
-    end: { x: boxX + boxW - 10, y: ty },
+    start: { x: cols.sub.x, y: y },
+    end: { x: cols.sub.x, y: y - subtotalH },
     thickness: 1,
-    color: COLOR.soft,
+    color: BLACK,
   });
-  ty -= 14;
-  drawText(page, "Quote total (USD)", boxX + 10, ty, bold, 9, COLOR.ink);
+  drawText(
+    page,
+    "SUBTOTAL",
+    cols.unit.x + cols.unit.w / 2,
+    y - 15,
+    bold,
+    9,
+    BLACK,
+    { align: "center" }
+  );
   drawText(
     page,
     money(merchandiseTotal),
-    boxX + boxW - 10,
-    ty,
+    cols.sub.x + cols.sub.w - 4,
+    y - 15,
     bold,
     9,
-    COLOR.ink,
-    { align: "right" }
+    BLACK,
+    { align: "right", maxWidth: cols.sub.w - 6 }
   );
 
-  y -= boxH + 16;
-
-  if (customerArranged) {
-    ensureSpace(78);
-    const suggested = Number(quote.freightSummary?.suggestedAmount || 0);
-    const suggestedLabel =
-      quote.freightSummary?.suggestedLabel ||
-      quote.freightSummary?.label ||
-      "Warp LTL market rate";
-    const suggestLines = wrapText(
-      suggested > 0
-        ? `Suggested LTL (Warp): ${money(suggested)} · ${suggestedLabel}. Freight is not arranged or billed by Plastipac USA — customer books the carrier. Rate is an estimate and may change.`
-        : `Customer arranges freight. ${suggestedLabel}. Plastipac USA does not book or bill this shipment.`,
-      font,
-      7.5,
-      CONTENT_WIDTH - 20
-    );
-    const suggestH = 22 + suggestLines.length * 10;
+  if (quote.discountAmount > 0) {
+    y -= subtotalH + 2;
     page.drawRectangle({
-      x: MARGIN,
-      y: y - suggestH,
-      width: CONTENT_WIDTH,
-      height: suggestH,
-      color: COLOR.noticeBg,
-      borderColor: COLOR.line,
+      x: cols.unit.x,
+      y: y - subtotalH,
+      width: cols.unit.w + cols.sub.w,
+      height: subtotalH,
+      borderColor: BLACK,
       borderWidth: 1,
+    });
+    page.drawLine({
+      start: { x: cols.sub.x, y: y },
+      end: { x: cols.sub.x, y: y - subtotalH },
+      thickness: 1,
+      color: BLACK,
     });
     drawText(
       page,
-      "Customer-arranged freight (Warp suggestion)",
-      MARGIN + 10,
-      y - 12,
+      "DISCOUNT",
+      cols.unit.x + cols.unit.w / 2,
+      y - 15,
       bold,
-      8,
-      COLOR.brand
+      9,
+      BLACK,
+      { align: "center" }
     );
-    suggestLines.forEach((line, i) => {
-      drawText(page, line, MARGIN + 10, y - 24 - i * 10, font, 7.5, COLOR.muted);
-    });
-    y -= suggestH + 12;
+    drawText(
+      page,
+      `- ${money(quote.discountAmount)}`,
+      cols.sub.x + cols.sub.w - 4,
+      y - 15,
+      bold,
+      9,
+      BLACK,
+      { align: "right", maxWidth: cols.sub.w - 6 }
+    );
   }
 
-  ensureSpace(70);
-  const noticeLines = wrapText(
-    customerArranged
-      ? "Product pricing only on this sheet. Sales tax is calculated at checkout when applicable. Freight above is a Warp market suggestion for customer-arranged shipping."
-      : "Product pricing only. Sales tax and shipping are calculated at checkout. Freight is quoted through multiple carriers on our site, so rates depend on destination and the service you select.",
-    font,
-    7.5,
-    CONTENT_WIDTH - 20
-  );
-  const noticeH = 22 + noticeLines.length * 10;
+  y -= subtotalH + 14;
+
+  // --- NOTE black block ---
+  const noteLines: string[] = [
+    "NOTE:",
+    "PRICE NET",
+    paymentTermsNote(quote.paymentTerms),
+    "Delivery Terms: Prices are quoted FOB McAllen, TX.",
+    "Freight, transportation, and logistics costs are not included and shall be covered by the customer",
+    "",
+    "Bank info:",
+    "Wellsfargo Bank",
+    "Routing Number: 121000248",
+    "Account Number: 8172975693",
+    "Beneficiary: Plastipac USA LLC",
+  ];
+
+  if (quote.notes?.trim()) {
+    noteLines.push("");
+    noteLines.push(...wrapText(quote.notes.trim(), font, 8, CONTENT_WIDTH - 24));
+  }
+
+  const notePadTop = 10;
+  const noteLineGap = 11;
+  const noteH = notePadTop + noteLines.length * noteLineGap + 10;
   page.drawRectangle({
-    x: MARGIN,
-    y: y - noticeH,
+    x: MARGIN_X,
+    y: y - noteH,
     width: CONTENT_WIDTH,
-    height: noticeH,
-    color: COLOR.noticeBg,
-    borderColor: COLOR.line,
-    borderWidth: 1,
+    height: noteH,
+    color: BLACK,
   });
-  drawText(
-    page,
-    customerArranged ? "Shipping note" : "Shipping & tax",
-    MARGIN + 10,
-    y - 12,
-    bold,
-    8,
-    COLOR.brand
-  );
-  noticeLines.forEach((line, i) => {
-    drawText(page, line, MARGIN + 10, y - 24 - i * 10, font, 7.5, COLOR.muted);
-  });
-  y -= noticeH + 16;
 
-  if (quote.notes) {
-    ensureSpace(40);
-    drawText(page, "NOTES", MARGIN, y, bold, 9, COLOR.brand);
-    y -= 12;
-    const noteLines = wrapText(quote.notes, font, 8, CONTENT_WIDTH);
-    for (const line of noteLines) {
-      ensureSpace(14);
-      drawText(page, line, MARGIN, y, font, 8, COLOR.muted);
-      y -= 11;
+  let noteY = y - notePadTop - 8;
+  for (const line of noteLines) {
+    if (line) {
+      drawText(page, line, MARGIN_X + 12, noteY, bold, 8, WHITE, {
+        maxWidth: CONTENT_WIDTH - 24,
+      });
     }
+    noteY -= noteLineGap;
   }
 
-  drawFooter(page, font, acceptUrl);
+  y -= noteH + 22;
+
+  // --- Signature ---
+  drawText(page, "LILIANA BAUTISTA", centerX, y, bold, 10, BLACK, {
+    align: "center",
+  });
+  y -= 14;
+  drawText(page, "sales02@plastipacusa.com", centerX, y, font, 9, LINK_BLUE, {
+    align: "center",
+  });
+  page.drawLine({
+    start: {
+      x: centerX - font.widthOfTextAtSize("sales02@plastipacusa.com", 9) / 2,
+      y: y - 1,
+    },
+    end: {
+      x: centerX + font.widthOfTextAtSize("sales02@plastipacusa.com", 9) / 2,
+      y: y - 1,
+    },
+    thickness: 0.6,
+    color: LINK_BLUE,
+  });
+
+  // Keep accept link functional, visually quiet under the signature.
+  y -= 16;
+  drawText(page, `Accept online: ${acceptUrl}`, centerX, y, font, 6.5, MUTED, {
+    align: "center",
+    maxWidth: CONTENT_WIDTH,
+  });
+
+  // Avoid unused var lint if tableRight needed later
+  void tableRight;
 
   const pdfBytes = await pdf.save();
   return Buffer.from(pdfBytes);
-}
-
-function drawFooter(page: PDFPage, font: PDFFont, acceptUrl: string) {
-  const y = 36;
-  page.drawLine({
-    start: { x: MARGIN, y: y + 18 },
-    end: { x: PAGE_WIDTH - MARGIN, y: y + 18 },
-    thickness: 1,
-    color: COLOR.line,
-  });
-  drawText(page, `Accept online: ${acceptUrl}`, MARGIN, y + 6, font, 7.5, COLOR.soft, {
-    maxWidth: CONTENT_WIDTH,
-  });
-  drawText(
-    page,
-    "Prices in USD. This document is a sales quotation, not an invoice. Final amounts for tax and shipping appear at checkout.",
-    MARGIN,
-    y - 6,
-    font,
-    7.5,
-    COLOR.soft,
-    { maxWidth: CONTENT_WIDTH }
-  );
 }
