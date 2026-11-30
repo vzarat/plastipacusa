@@ -52,6 +52,8 @@ export interface SalesQuoteFreightSummary {
   carrierName?: string | null;
   transitDays?: number | null;
   quoteId?: string | null;
+  /** True when quoted with ZIP only (no city/state/street) — rate may change. */
+  zipOnlyEstimate?: boolean;
   /** Warp (or manual) market rate shown when customer arranges freight. */
   suggestedAmount?: number | null;
   suggestedLabel?: string | null;
@@ -117,10 +119,22 @@ export interface SalesQuoteDraftInput {
   /** When set, skip Warp and use this shipping amount (admin override). */
   shippingAmountOverride?: number | null;
   shippingMethodOverride?: string | null;
+  /** Warp market quote id chosen in the admin carrier picker. */
+  selectedCarrierQuoteId?: string | null;
   /**
    * plastipac = we book freight (default).
    * customer = freight not by us; quote still shows a Warp-suggested LTL rate.
    */
   freightArrangement?: SalesQuoteFreightArrangement;
   taxExempt?: boolean;
+}
+
+/** Carrier rate returned when quoting Warp for a sales quote. */
+export interface SalesQuoteCarrierOption {
+  quoteId: string;
+  carrierName: string;
+  serviceLevel: string;
+  price: number;
+  transitDays: number | null;
+  mode: "warp_ltl" | "free_local" | "manual";
 }

@@ -11,11 +11,12 @@ import Link from "next/link";
 import Image from "next/image";
 import { ArrowRight } from "lucide-react";
 
-const SLIDE_BACKGROUND_VIDEO =
-  "https://ahvmjptomjjnqjylofpa.supabase.co/storage/v1/object/public/Products/SLIDES/BACKGROUND%202.mp4";
-/** Mobile-only first slide video. */
+/** Desktop first slide — static stretch still (replaces the long BACKGROUND video). */
+const SLIDE_STRETCH_1 =
+  "https://ahvmjptomjjnqjylofpa.supabase.co/storage/v1/object/public/Products/SLIDES/STRETCH_SLIDE_1.png";
+/** Mobile-only first slide video — plays once, then advances. */
 const SLIDE_MOBILE_VIDEO =
-  "https://ahvmjptomjjnqjylofpa.supabase.co/storage/v1/object/public/Products/SLIDES/1124.mp4";
+  "https://ahvmjptomjjnqjylofpa.supabase.co/storage/v1/object/public/Products/SLIDES/1124%281%29.mp4";
 const SLIDE_MOBILE_STORY =
   "https://ahvmjptomjjnqjylofpa.supabase.co/storage/v1/object/public/Products/Instagram%20story%20-%208.png";
 const SLIDE_SDK_4 =
@@ -28,11 +29,13 @@ const SLIDE_SDK_3 =
   "https://ahvmjptomjjnqjylofpa.supabase.co/storage/v1/object/public/Products/SLIDES/SLIDE_SDK_3.jpg";
 const MOBILE_SLIDE_COUNT = 2;
 const DESKTOP_SLIDE_COUNT = 5;
-/** Desktop + mobile story slide dwell. Video advances on `ended`. */
+/** Image / story slide dwell. Mobile video advances on `ended`. */
 const AUTO_MS = 5000;
+/** Desktop first slide dwell — shorter still, show once then advance. */
+const FIRST_STILL_MS = 4000;
 const SWIPE_PX = 40;
 const SLIDE_LABELS = [
-  "Featured video",
+  "Featured stretch film",
   "Packaging solutions",
   "High-performance at competitive prices",
   "Increase packaging efficiency",
@@ -194,30 +197,17 @@ function MobileStorySlide({ priority = false }: { priority?: boolean }) {
   );
 }
 
-/** Desktop first slide: BACKGROUND 2 — one full play, then next slide. */
-function DesktopVideoSlide({
-  active,
-  onEnded,
-  playCycle,
-}: {
-  active: boolean;
-  onEnded: () => void;
-  playCycle: number;
-}) {
-  const videoRef = useAutoplayVideo(active, { onEnded, playCycle });
-
+/** Desktop first slide: STRETCH_SLIDE_1 — show once, then next slide via timer. */
+function DesktopStretchSlide({ priority = false }: { priority?: boolean }) {
   return (
     <div className="absolute inset-0 hidden bg-slate-950 md:block">
-      <video
-        key={`desktop-video-${playCycle}`}
-        ref={videoRef}
-        className="absolute inset-0 h-full w-full object-cover object-center"
-        src={SLIDE_BACKGROUND_VIDEO}
-        muted
-        playsInline
-        autoPlay={active}
-        preload={active ? "auto" : "none"}
-        aria-label="Plastipac USA stretch film — featured packaging video"
+      <Image
+        src={SLIDE_STRETCH_1}
+        alt="Plastipac USA stretch film"
+        fill
+        priority={priority}
+        sizes="(max-width: 1400px) 100vw, 1400px"
+        className="object-contain object-center"
       />
     </div>
   );
@@ -344,14 +334,13 @@ export function Hero() {
     return () => media.removeEventListener("change", apply);
   }, []);
 
-  // Prefetch only the viewport-correct hero video.
+  // Prefetch mobile hero video only (desktop first slide is a still).
   useEffect(() => {
-    if (isDesktop === null) return;
-    const href = isDesktop ? SLIDE_BACKGROUND_VIDEO : SLIDE_MOBILE_VIDEO;
+    if (isDesktop !== false) return;
     const link = document.createElement("link");
     link.rel = "preload";
     link.as = "video";
-    link.href = href;
+    link.href = SLIDE_MOBILE_VIDEO;
     link.type = "video/mp4";
     document.head.appendChild(link);
     return () => {
@@ -359,12 +348,15 @@ export function Hero() {
     };
   }, [isDesktop]);
 
-  // Auto-advance: on video slide (mobile or desktop), wait for `ended`.
-  // Other slides use the timer. When the carousel returns to slide 0, video plays again.
+  // Auto-advance:
+  // - Desktop slide 0 (still): short dwell, then next. Full loop returns here.
+  // - Mobile slide 0 (video): wait for `ended`, then next; remounts on return.
+  // - Other slides: AUTO_MS timer.
   useEffect(() => {
     if (isDesktop === null || paused || slideCount <= 1) return;
-    if (index === 0) return;
-    const timer = window.setInterval(goNext, AUTO_MS);
+    if (index === 0 && isDesktop === false) return;
+    const dwell = index === 0 && isDesktop ? FIRST_STILL_MS : AUTO_MS;
+    const timer = window.setInterval(goNext, dwell);
     return () => window.clearInterval(timer);
   }, [paused, slideCount, index, goNext, isDesktop]);
 
@@ -415,11 +407,7 @@ export function Hero() {
             />
           ) : null}
           {isDesktop === true ? (
-            <DesktopVideoSlide
-              active={index === 0}
-              onEnded={goNext}
-              playCycle={videoPlayCycle}
-            />
+            <DesktopStretchSlide priority={index === 0} />
           ) : null}
         </div>
         <div

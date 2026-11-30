@@ -14,6 +14,7 @@ import {
   toSalesQuoteLineInput,
 } from "@/lib/sales-quotes/catalog-options";
 import type {
+  SalesQuoteCarrierOption,
   SalesQuoteFreightArrangement,
   SalesQuoteFreightSummary,
   SalesQuoteLineInput,
@@ -107,10 +108,13 @@ export function AdminQuoteForm({
   const [freightPreview, setFreightPreview] = useState<{
     shippingAmount: number;
     shippingMethod: string;
+    shippingQuoteId: string | null;
     weightLbs: number;
     palletCount: number;
     freightSummary?: SalesQuoteFreightSummary | null;
+    carrierOptions: SalesQuoteCarrierOption[];
   } | null>(null);
+  const [selectedCarrierQuoteId, setSelectedCarrierQuoteId] = useState<string>("");
 
   const clearFieldError = (key: FieldKey) => {
     setFieldErrors((current) => {
@@ -143,7 +147,7 @@ export function AdminQuoteForm({
     if (needsWarpAddress) {
       if (!zipDigits) {
         next.shippingZip =
-          "No hay dirección / ZIP. Agrégalo para que Warp cotice el envío.";
+          "Agrega el ZIP para cotizar un flete genérico con Warp.";
       }
     } else if (shippingZip.trim() && !zipDigits) {
       next.shippingZip = "Enter a valid 5-digit ZIP, or leave blank.";
@@ -165,10 +169,16 @@ export function AdminQuoteForm({
     null;
 
   const liveLines = priceSalesQuoteLines(lines);
+  const selectedCarrier =
+    freightPreview?.carrierOptions.find(
+      (option) => option.quoteId === selectedCarrierQuoteId
+    ) || freightPreview?.carrierOptions[0] || null;
   const billedFreight =
     freightArrangement === "customer"
       ? 0
-      : freightPreview?.shippingAmount ?? (Number(shippingOverride) || 0);
+      : shippingOverride !== ""
+        ? Number(shippingOverride) || 0
+        : selectedCarrier?.price ?? freightPreview?.shippingAmount ?? 0;
   const liveTotals = salesQuoteTotals({
     lines: liveLines,
     discountPercent,
@@ -206,11 +216,13 @@ export function AdminQuoteForm({
     ]);
     clearFieldError("lines");
     setFreightPreview(null);
+    setSelectedCarrierQuoteId("");
   };
 
   const removeLine = (key: string) => {
     setLines((current) => current.filter((line) => line.key !== key));
     setFreightPreview(null);
+    setSelectedCarrierQuoteId("");
   };
 
   const runFreightPreview = () => {
@@ -218,9 +230,9 @@ export function AdminQuoteForm({
       setFieldErrors((current) => ({
         ...current,
         shippingZip:
-          "No hay dirección / ZIP. Agrégalo para que Warp cotice el envío.",
+          "Agrega el ZIP para cotizar un flete genérico con Warp.",
       }));
-      toast.error("No hay dirección / ZIP para calcular el envío.");
+      toast.error("Necesitas el ZIP para calcular el flete.");
       return;
     }
 
@@ -245,16 +257,22 @@ export function AdminQuoteForm({
         toast.error(result.error || "Freight preview failed.");
         return;
       }
+      const options = result.carrierOptions || [];
+      const defaultId =
+        result.shippingQuoteId || options[0]?.quoteId || "";
       setFreightPreview({
         shippingAmount: result.shippingAmount || 0,
         shippingMethod: result.shippingMethod || "Freight",
+        shippingQuoteId: result.shippingQuoteId || null,
         weightLbs: result.weightLbs || 0,
         palletCount: result.palletCount || result.totals.palletCount,
         freightSummary: result.freightSummary || null,
+        carrierOptions: options,
       });
+      setSelectedCarrierQuoteId(defaultId);
       toast.success(
-        freightArrangement === "customer"
-          ? "Suggested Warp LTL updated (not billed by Plastipac)."
+        options.length > 0
+          ? `${options.length} carrier option${options.length === 1 ? "" : "s"} ready — pick one.`
           : "Freight preview updated."
       );
     });
@@ -287,6 +305,8 @@ export function AdminQuoteForm({
         shippingAmountOverride: shippingOverride === "" ? null : Number(shippingOverride),
         shippingMethodOverride:
           shippingOverride === "" ? null : "Manual freight override",
+        selectedCarrierQuoteId:
+          shippingOverride === "" ? selectedCarrierQuoteId || null : null,
         freightArrangement,
         taxExempt,
       });
@@ -428,7 +448,7 @@ export function AdminQuoteForm({
           <Field
             label={
               needsWarpAddress
-                ? "Shipping ZIP (required for Warp)"
+                ? "Shipping ZIP (suficiente para flete genérico)"
                 : "Shipping ZIP (optional)"
             }
             value={shippingZip}
@@ -437,22 +457,25 @@ export function AdminQuoteForm({
               setShippingZip(value);
               clearFieldError("shippingZip");
               setFreightPreview(null);
+              setSelectedCarrierQuoteId("");
             }}
           />
           <Field
-            label={needsWarpAddress ? "City" : "City (optional)"}
+            label="City (optional)"
             value={shippingCity}
             onChange={(value) => {
               setShippingCity(value);
               setFreightPreview(null);
+              setSelectedCarrierQuoteId("");
             }}
           />
           <Field
-            label={needsWarpAddress ? "State" : "State (optional)"}
+            label="State (optional)"
             value={shippingState}
             onChange={(value) => {
               setShippingState(value);
               setFreightPreview(null);
+              setSelectedCarrierQuoteId("");
             }}
           />
           <label className="block text-sm">
@@ -670,8 +693,8 @@ export function AdminQuoteForm({
               Freight & totals
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              Si Warp cotiza el envío, se necesita ZIP y se calcula aquí. Si el cliente
-              arregla el flete, no hace falta dirección ni cotización de envío.
+              Con solo el ZIP se cotiza un flete genérico. Si el cliente arregla el
+              flete, no hace falta ZIP ni cotización.
             </p>
           </div>
           {freightArrangement === "plastipac" ? (
@@ -687,6 +710,16 @@ export function AdminQuoteForm({
           ) : null}
         </div>
 
+        {freightArrangement === "plastipac" ? (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 leading-relaxed">
+            Sin dirección específica (calle / ciudad), la cotización de flete es
+            genérica por ZIP y <span className="font-bold">puede variar</span> al
+            confirmar el envío. Ese ajuste{" "}
+            <span className="font-bold">no corre por nuestra parte</span> — el
+            cliente asume la diferencia si el carrier cambia el precio.
+          </p>
+        ) : null}
+
         <fieldset className="space-y-2">
           <legend className="text-xs font-bold uppercase tracking-wider text-slate-500">
             Freight arrangement
@@ -700,6 +733,7 @@ export function AdminQuoteForm({
               onChange={() => {
                 setFreightArrangement("plastipac");
                 setFreightPreview(null);
+                setSelectedCarrierQuoteId("");
                 clearFieldError("shippingZip");
               }}
             />
@@ -708,7 +742,7 @@ export function AdminQuoteForm({
                 Warp cotiza el envío (Plastipac)
               </span>
               <span className="block text-xs text-slate-500 mt-0.5">
-                Requiere ZIP. Calcula Free Local (si aplica) o Warp LTL.
+                Solo ZIP. Cotiza flete genérico / Free Local / carriers Warp.
               </span>
             </span>
           </label>
@@ -721,6 +755,7 @@ export function AdminQuoteForm({
               onChange={() => {
                 setFreightArrangement("customer");
                 setFreightPreview(null);
+                setSelectedCarrierQuoteId("");
                 clearFieldError("shippingZip");
               }}
             />
@@ -748,6 +783,7 @@ export function AdminQuoteForm({
               onChange={(event) => {
                 setShippingOverride(event.target.value);
                 setFreightPreview(null);
+                setSelectedCarrierQuoteId("");
               }}
               placeholder="Auto (Warp / Free Local)"
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
@@ -756,20 +792,82 @@ export function AdminQuoteForm({
         ) : null}
 
         {freightPreview && freightArrangement === "plastipac" ? (
-          <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-700 space-y-1">
-            <p>
-              <span className="font-semibold">Method:</span> {freightPreview.shippingMethod}
-            </p>
-            <p>
-              <span className="font-semibold">Freight on quote:</span>{" "}
-              {money(freightPreview.shippingAmount)}
-            </p>
-            <p>
-              <span className="font-semibold">Pallets:</span>{" "}
-              {freightPreview.palletCount.toFixed(2)} ·{" "}
-              <span className="font-semibold">Weight:</span>{" "}
-              {freightPreview.weightLbs.toLocaleString("en-US")} lbs
-            </p>
+          <div className="space-y-3">
+            <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-700 space-y-1">
+              <p>
+                <span className="font-semibold">Pallets:</span>{" "}
+                {freightPreview.palletCount.toFixed(2)} ·{" "}
+                <span className="font-semibold">Weight:</span>{" "}
+                {freightPreview.weightLbs.toLocaleString("en-US")} lbs
+              </p>
+              {selectedCarrier ? (
+                <p>
+                  <span className="font-semibold">Seleccionado:</span>{" "}
+                  {selectedCarrier.carrierName} · {selectedCarrier.serviceLevel} ·{" "}
+                  {money(selectedCarrier.price)}
+                </p>
+              ) : (
+                <p>
+                  <span className="font-semibold">Method:</span>{" "}
+                  {freightPreview.shippingMethod}
+                </p>
+              )}
+            </div>
+
+            {freightPreview.carrierOptions.length > 0 ? (
+              <div className="rounded-xl border border-slate-200 overflow-hidden">
+                <div className="border-b border-slate-200 bg-slate-100 px-3 py-2">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                    Cotizar carrier
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Elige el carrier para esta cotización. El total usa el precio
+                    seleccionado.
+                  </p>
+                </div>
+                <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                  {freightPreview.carrierOptions.map((option) => {
+                    const checked = selectedCarrierQuoteId === option.quoteId;
+                    return (
+                      <label
+                        key={option.quoteId}
+                        className={`flex items-center gap-3 px-3 py-3 text-sm cursor-pointer ${
+                          checked ? "bg-sky-50" : "bg-white hover:bg-slate-50"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="selectedCarrier"
+                          className="shrink-0"
+                          checked={checked}
+                          onChange={() => setSelectedCarrierQuoteId(option.quoteId)}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="font-bold text-slate-900 block truncate">
+                            {option.carrierName || "Carrier"}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {option.serviceLevel}
+                            {option.transitDays != null
+                              ? ` · ${option.transitDays} day${
+                                  option.transitDays === 1 ? "" : "s"
+                                }`
+                              : ""}
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-black tabular-nums text-slate-900">
+                          {money(option.price)}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                No hubo opciones de carrier. Revisa ZIP / peso o usa freight override.
+              </p>
+            )}
           </div>
         ) : null}
 

@@ -521,13 +521,33 @@ export async function buildSalesQuotePdfBuffer(input: {
 
   y -= subtotalH + 14;
 
+  const freightMode = quote.freightSummary?.mode || "none";
+  const hasCarrierSheet =
+    freightMode === "warp_ltl" ||
+    freightMode === "free_local" ||
+    freightMode === "manual" ||
+    Number(quote.shippingAmount || 0) > 0;
+  const zipOnlyEstimate =
+    Boolean(quote.freightSummary?.zipOnlyEstimate) ||
+    (hasCarrierSheet &&
+      (!String(quote.shippingCity || "").trim() ||
+        !String(quote.shippingState || "").trim()));
+
   // --- NOTE black block ---
   const noteLines: string[] = [
     "NOTE:",
     "PRICE NET",
     paymentTermsNote(quote.paymentTerms),
     "Delivery Terms: Prices are quoted FOB McAllen, TX.",
-    "Freight, transportation, and logistics costs are not included and shall be covered by the customer",
+    hasCarrierSheet
+      ? "Freight quote is attached on page 2 of this PDF."
+      : "Freight, transportation, and logistics costs are not included and shall be covered by the customer",
+    ...(zipOnlyEstimate
+      ? [
+          "Freight shown is a ZIP-only estimate. Without a specific delivery address the rate may change;",
+          "any difference is not Plastipac's responsibility and shall be covered by the customer.",
+        ]
+      : []),
     "",
     "Bank info:",
     "Wellsfargo Bank",
@@ -595,6 +615,317 @@ export async function buildSalesQuotePdfBuffer(input: {
   // Avoid unused var lint if tableRight needed later
   void tableRight;
 
+  if (hasCarrierSheet) {
+    drawCarrierQuotePage({
+      pdf,
+      quote,
+      font,
+      bold,
+      logo,
+      issuedDate,
+      merchandiseTotal,
+    });
+  }
+
   const pdfBytes = await pdf.save();
   return Buffer.from(pdfBytes);
+}
+
+function drawCarrierQuotePage(input: {
+  pdf: PDFDocument;
+  quote: SalesQuoteRecord;
+  font: PDFFont;
+  bold: PDFFont;
+  logo: PDFImage | null;
+  issuedDate: string;
+  merchandiseTotal: number;
+}) {
+  const { pdf, quote, font, bold, logo, issuedDate, merchandiseTotal } = input;
+  const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+  const centerX = PAGE_WIDTH / 2;
+  let y = PAGE_HEIGHT - MARGIN_TOP;
+
+  if (logo) {
+    const logoW = Math.min(420, CONTENT_WIDTH);
+    const logoH = (logo.height / logo.width) * logoW;
+    page.drawImage(logo, {
+      x: centerX - logoW / 2,
+      y: y - logoH,
+      width: logoW,
+      height: logoH,
+    });
+    y -= logoH + 10;
+  } else {
+    drawText(page, "Plastipac USA LLC", centerX, y - 16, bold, 16, BLACK, {
+      align: "center",
+    });
+    y -= 28;
+  }
+
+  drawText(page, "FREIGHT / CARRIER QUOTE", centerX, y, bold, 14, BLACK, {
+    align: "center",
+  });
+  y -= 16;
+  drawText(
+    page,
+    `Attached to sales quote ${quote.quoteNumber} · ${issuedDate}`,
+    centerX,
+    y,
+    font,
+    9,
+    MUTED,
+    { align: "center" }
+  );
+  y -= 18;
+
+  page.drawLine({
+    start: { x: MARGIN_X, y },
+    end: { x: PAGE_WIDTH - MARGIN_X, y },
+    thickness: 1.5,
+    color: BLACK,
+  });
+  y -= 20;
+
+  const destParts = [
+    quote.shippingZip ? `ZIP ${quote.shippingZip}` : null,
+    quote.shippingCity || null,
+    quote.shippingState || null,
+  ].filter(Boolean);
+  const destination = destParts.length ? destParts.join(" · ") : "Destination TBD";
+
+  const freight = quote.freightSummary || { mode: "none", label: "" };
+  const carrierName =
+    freight.carrierName ||
+    quote.shippingMethod ||
+    freight.label ||
+    "Carrier TBD";
+  const serviceLabel =
+    freight.mode === "free_local"
+      ? "FREE LOCAL"
+      : freight.mode === "manual"
+        ? "MANUAL"
+        : freight.label && freight.carrierName
+          ? freight.label.replace(`${freight.carrierName} · `, "")
+          : freight.label || "LTL";
+  const freightAmount = Number(quote.shippingAmount || 0);
+  const transit =
+    freight.transitDays != null && Number.isFinite(freight.transitDays)
+      ? `${freight.transitDays} day${freight.transitDays === 1 ? "" : "s"}`
+      : "—";
+
+  // Meta boxes
+  const gap = 20;
+  const boxW = (CONTENT_WIDTH - gap) / 2;
+  drawLabeledBox(page, font, bold, MARGIN_X, y, boxW, [
+    { label: "QUOTE:", value: quote.quoteNumber },
+    { label: "DESTINATION:", value: destination.toUpperCase() },
+  ]);
+  drawLabeledBox(page, font, bold, MARGIN_X + boxW + gap, y, boxW, [
+    { label: "DATE:", value: issuedDate },
+    {
+      label: "MODE:",
+      value: String(freight.mode || "freight").replace(/_/g, " ").toUpperCase(),
+    },
+  ]);
+  y -= 84;
+
+  // Carrier table
+  const headers = [
+    { label: "CARRIER", x: MARGIN_X, w: 180 },
+    { label: "SERVICE", x: MARGIN_X + 180, w: 140 },
+    { label: "TRANSIT", x: MARGIN_X + 320, w: 70 },
+    { label: "FREIGHT", x: MARGIN_X + 390, w: CONTENT_WIDTH - 390 },
+  ];
+  const rowH = 28;
+  const headerH = 18;
+  const tableH = headerH + rowH;
+
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - tableH,
+    width: CONTENT_WIDTH,
+    height: tableH,
+    borderColor: BLACK,
+    borderWidth: 1.25,
+  });
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - headerH,
+    width: CONTENT_WIDTH,
+    height: headerH,
+    color: BLACK,
+  });
+
+  for (const h of headers) {
+    drawText(page, h.label, h.x + h.w / 2, y - 13, bold, 8, WHITE, {
+      align: "center",
+      maxWidth: h.w - 4,
+    });
+    if (h.x > MARGIN_X) {
+      page.drawLine({
+        start: { x: h.x, y },
+        end: { x: h.x, y: y - tableH },
+        thickness: 1,
+        color: BLACK,
+      });
+    }
+  }
+
+  const dataY = y - headerH - 18;
+  drawText(page, String(carrierName), headers[0].x + 6, dataY, bold, 9, BLACK, {
+    maxWidth: headers[0].w - 10,
+  });
+  drawText(page, String(serviceLabel), headers[1].x + 6, dataY, font, 8, BLACK, {
+    maxWidth: headers[1].w - 10,
+  });
+  drawText(page, transit, headers[2].x + headers[2].w / 2, dataY, font, 8, BLACK, {
+    align: "center",
+  });
+  drawText(
+    page,
+    money(freightAmount),
+    headers[3].x + headers[3].w - 6,
+    dataY,
+    bold,
+    9,
+    BLACK,
+    { align: "right", maxWidth: headers[3].w - 10 }
+  );
+
+  y -= tableH + 18;
+
+  // Shipment summary
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - 18,
+    width: CONTENT_WIDTH,
+    height: 18,
+    color: BLACK,
+  });
+  drawText(page, "SHIPMENT SUMMARY", MARGIN_X + 8, y - 13, bold, 9, WHITE);
+  y -= 28;
+
+  const summaryRows: Array<[string, string]> = [
+    ["Merchandise total (page 1)", money(merchandiseTotal)],
+    ["Freight / carrier", money(freightAmount)],
+    [
+      "Quote total with freight",
+      money(merchandiseTotal + freightAmount),
+    ],
+    ["Est. pallets", Number(quote.palletCount || 0).toFixed(2)],
+    [
+      "Est. weight",
+      `${Number(quote.weightLbs || 0).toLocaleString("en-US")} lbs`,
+    ],
+  ];
+  if (freight.quoteId) {
+    summaryRows.push(["Carrier quote ID", String(freight.quoteId)]);
+  }
+
+  for (const [label, value] of summaryRows) {
+    drawText(page, label, MARGIN_X + 4, y, font, 9, MUTED);
+    drawText(page, value, PAGE_WIDTH - MARGIN_X - 4, y, bold, 9, BLACK, {
+      align: "right",
+      maxWidth: CONTENT_WIDTH * 0.55,
+    });
+    y -= 14;
+  }
+
+  const pieces = freight.pieces || [];
+  if (pieces.length > 0) {
+    y -= 10;
+    page.drawRectangle({
+      x: MARGIN_X,
+      y: y - 18,
+      width: CONTENT_WIDTH,
+      height: 18,
+      color: BLACK,
+    });
+    drawText(page, "FREIGHT PIECES", MARGIN_X + 8, y - 13, bold, 9, WHITE);
+    y -= 30;
+
+    for (const piece of pieces.slice(0, 12)) {
+      const line = [
+        `${piece.quantity}× ${piece.packaging}`,
+        piece.dimensionLabel || null,
+        `${Number(piece.weightLbs || 0).toLocaleString("en-US")} lbs`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      drawText(page, line, MARGIN_X + 4, y, font, 8, BLACK, {
+        maxWidth: CONTENT_WIDTH - 8,
+      });
+      y -= 12;
+      if (y < 80) break;
+    }
+  }
+
+  const zipOnly =
+    Boolean(freight.zipOnlyEstimate) ||
+    !String(quote.shippingCity || "").trim() ||
+    !String(quote.shippingState || "").trim();
+
+  y -= 16;
+  if (zipOnly && y > 120) {
+    const disclaimer = [
+      "ZIP-ONLY / GENERIC FREIGHT ESTIMATE:",
+      "A specific street address was not provided. Carrier rates may change once the",
+      "exact delivery address is confirmed. Any difference does not run through Plastipac",
+      "and shall be covered by the customer.",
+    ];
+    const boxH = 10 + disclaimer.length * 11 + 8;
+    page.drawRectangle({
+      x: MARGIN_X,
+      y: y - boxH,
+      width: CONTENT_WIDTH,
+      height: boxH,
+      borderColor: BLACK,
+      borderWidth: 1.25,
+    });
+    let dY = y - 14;
+    for (let i = 0; i < disclaimer.length; i += 1) {
+      drawText(
+        page,
+        disclaimer[i],
+        MARGIN_X + 8,
+        dY,
+        i === 0 ? bold : font,
+        8,
+        BLACK,
+        { maxWidth: CONTENT_WIDTH - 16 }
+      );
+      dY -= 11;
+    }
+    y -= boxH + 12;
+  }
+
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: 48,
+    width: CONTENT_WIDTH,
+    height: 36,
+    color: BLACK,
+  });
+  drawText(
+    page,
+    "This page is the freight / carrier quote attached to the merchandise quotation.",
+    MARGIN_X + 10,
+    70,
+    bold,
+    8,
+    WHITE,
+    { maxWidth: CONTENT_WIDTH - 20 }
+  );
+  drawText(
+    page,
+    zipOnly
+      ? "Generic ZIP estimate only — final freight may vary; not Plastipac's responsibility."
+      : "Rates may change until booking. Plastipac USA LLC.",
+    MARGIN_X + 10,
+    56,
+    font,
+    7.5,
+    WHITE,
+    { maxWidth: CONTENT_WIDTH - 20 }
+  );
 }

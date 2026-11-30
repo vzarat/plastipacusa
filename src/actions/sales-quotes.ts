@@ -27,6 +27,7 @@ import {
   salesQuoteTotals,
 } from "@/lib/sales-quotes/totals";
 import type {
+  SalesQuoteCarrierOption,
   SalesQuoteDraftInput,
   SalesQuoteFreightSummary,
   SalesQuoteRecord,
@@ -91,6 +92,7 @@ async function resolveFreightForDraft(input: {
   shippingState?: string;
   shippingAmountOverride?: number | null;
   shippingMethodOverride?: string | null;
+  selectedCarrierQuoteId?: string | null;
   freightArrangement?: "plastipac" | "customer" | null;
 }): Promise<{
   shippingAmount: number;
@@ -98,39 +100,58 @@ async function resolveFreightForDraft(input: {
   shippingQuoteId: string | null;
   weightLbs: number;
   freightSummary: SalesQuoteFreightSummary;
+  carrierOptions: SalesQuoteCarrierOption[];
 }> {
   const customerArranged = input.freightArrangement === "customer";
+  const selectedId = String(input.selectedCarrierQuoteId || "").trim();
 
   // Customer arranges freight: no Warp quote and no address required.
   if (customerArranged) {
-    return asCustomerArrangedSuggestion({
-      suggestedAmount: 0,
-      suggestedLabel: "Customer arranges freight — shipping not quoted",
-      shippingQuoteId: null,
-      weightLbs: 0,
-      pieces: [],
-    });
+    return {
+      ...asCustomerArrangedSuggestion({
+        suggestedAmount: 0,
+        suggestedLabel: "Customer arranges freight — shipping not quoted",
+        shippingQuoteId: null,
+        weightLbs: 0,
+        pieces: [],
+      }),
+      carrierOptions: [],
+    };
   }
 
   if (
     input.shippingAmountOverride != null &&
     Number.isFinite(Number(input.shippingAmountOverride))
   ) {
+    const amount = Math.max(0, Number(input.shippingAmountOverride));
+    const label = input.shippingMethodOverride || "Manual freight";
     return {
-      shippingAmount: Math.max(0, Number(input.shippingAmountOverride)),
-      shippingMethod: input.shippingMethodOverride || "Manual freight",
+      shippingAmount: amount,
+      shippingMethod: label,
       shippingQuoteId: null,
       weightLbs: 0,
       freightSummary: {
         mode: "manual",
-        label: input.shippingMethodOverride || "Manual freight",
+        label,
       },
+      carrierOptions: [
+        {
+          quoteId: "manual",
+          carrierName: label,
+          serviceLevel: "MANUAL",
+          price: amount,
+          transitDays: null,
+          mode: "manual",
+        },
+      ],
     };
   }
 
   const zip = String(input.shippingZip || "").match(/\d{5}/)?.[0] || "";
   const city = String(input.shippingCity || "").trim();
-  const state = String(input.shippingState || "").trim() || "TX";
+  const state = String(input.shippingState || "").trim();
+  // Generic ZIP-only quote when city/state are missing (no street on quote form).
+  const zipOnlyEstimate = Boolean(zip) && (!city || !state);
   const lines = input.items.map((item) => ({
     sku: item.sku,
     productSlug: item.productSlug,
@@ -171,17 +192,30 @@ async function resolveFreightForDraft(input: {
       eligibility.options.find((option) => option.id === "houston-friday") ||
       eligibility.options.find((option) => option.id === "rgv-express") ||
       eligibility.options[0];
+    const quoteId = localOption?.id || "rgv-local";
+    const label = localOption?.label || FREE_LOCAL_DELIVERY_LABEL;
     return {
       shippingAmount: 0,
-      shippingMethod: localOption?.label || FREE_LOCAL_DELIVERY_LABEL,
-      shippingQuoteId: localOption?.id || "rgv-local",
+      shippingMethod: label,
+      shippingQuoteId: quoteId,
       weightLbs,
       freightSummary: {
         mode: "free_local",
-        label: localOption?.label || FREE_LOCAL_DELIVERY_LABEL,
-        quoteId: localOption?.id || null,
+        label,
+        quoteId,
+        zipOnlyEstimate,
         pieces: summaryPieces,
       },
+      carrierOptions: [
+        {
+          quoteId,
+          carrierName: label,
+          serviceLevel: "FREE LOCAL",
+          price: 0,
+          transitDays: null,
+          mode: "free_local",
+        },
+      ],
     };
   }
 
@@ -192,6 +226,7 @@ async function resolveFreightForDraft(input: {
       shippingQuoteId: null,
       weightLbs,
       freightSummary: emptyFreightSummary(),
+      carrierOptions: [],
     };
   }
 
@@ -209,8 +244,20 @@ async function resolveFreightForDraft(input: {
       items: marketItemsFromPieces(freightPieces),
       timeoutMs: 45_000,
     });
-    const cheapest = [...(market.options || [])].sort((a, b) => a.price - b.price)[0];
-    if (!cheapest) {
+    const sorted = [...(market.options || [])].sort((a, b) => a.price - b.price);
+    const carrierOptions: SalesQuoteCarrierOption[] = sorted.map((option) => ({
+      quoteId: option.quoteId,
+      carrierName: option.carrierName,
+      serviceLevel: option.serviceLevel,
+      price: option.price,
+      transitDays: option.transitDays,
+      mode: "warp_ltl",
+    }));
+    const chosen =
+      (selectedId
+        ? sorted.find((option) => option.quoteId === selectedId)
+        : null) || sorted[0];
+    if (!chosen) {
       return {
         shippingAmount: 0,
         shippingMethod: "No LTL carriers returned",
@@ -219,25 +266,29 @@ async function resolveFreightForDraft(input: {
         freightSummary: {
           mode: "warp_ltl",
           label: "No LTL carriers returned",
+          zipOnlyEstimate,
           pieces: summaryPieces,
         },
+        carrierOptions: [],
       };
     }
 
-    const warpLabel = `${cheapest.carrierName} · ${cheapest.serviceLevel}`;
+    const warpLabel = `${chosen.carrierName} · ${chosen.serviceLevel}`;
     return {
-      shippingAmount: cheapest.price,
+      shippingAmount: chosen.price,
       shippingMethod: warpLabel,
-      shippingQuoteId: cheapest.quoteId,
+      shippingQuoteId: chosen.quoteId,
       weightLbs,
       freightSummary: {
         mode: "warp_ltl",
         label: warpLabel,
-        carrierName: cheapest.carrierName,
-        transitDays: cheapest.transitDays,
-        quoteId: cheapest.quoteId,
+        carrierName: chosen.carrierName,
+        transitDays: chosen.transitDays,
+        quoteId: chosen.quoteId,
+        zipOnlyEstimate,
         pieces: summaryPieces,
       },
+      carrierOptions,
     };
   } catch (error) {
     console.error(
@@ -252,8 +303,10 @@ async function resolveFreightForDraft(input: {
       freightSummary: {
         mode: "warp_ltl",
         label: "Freight quote unavailable",
+        zipOnlyEstimate,
         pieces: summaryPieces,
       },
+      carrierOptions: [],
     };
   }
 }
@@ -333,6 +386,7 @@ export async function previewSalesQuoteFreight(
   weightLbs?: number;
   palletCount?: number;
   freightSummary?: SalesQuoteFreightSummary;
+  carrierOptions?: SalesQuoteCarrierOption[];
   totals?: ReturnType<typeof salesQuoteTotals>;
   error?: string;
 }> {
@@ -362,6 +416,7 @@ export async function previewSalesQuoteFreight(
       shippingState: input.shippingState,
       shippingAmountOverride: input.shippingAmountOverride,
       shippingMethodOverride: input.shippingMethodOverride,
+      selectedCarrierQuoteId: input.selectedCarrierQuoteId,
       freightArrangement,
     });
     const totals = salesQuoteTotals({
@@ -435,6 +490,7 @@ export async function createSalesQuote(
       shippingState: input.shippingState,
       shippingAmountOverride: input.shippingAmountOverride,
       shippingMethodOverride: input.shippingMethodOverride,
+      selectedCarrierQuoteId: input.selectedCarrierQuoteId,
       freightArrangement,
     });
     const totals = salesQuoteTotals({
