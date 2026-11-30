@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/actions/auth";
+import { escapeEmailHtml } from "@/lib/campaigns/template";
 import { getAppBaseUrl, sendEmail } from "@/lib/email";
 import { ORDERS_FROM } from "@/lib/company-email";
 import { getWarpConfig, WARP_ORIGIN_ZIP } from "@/lib/shipping/config";
@@ -512,6 +513,13 @@ export async function sendSalesQuoteEmail(
   try {
     const pdfBuffer = await renderSalesQuotePdfBuffer(quote);
     const link = acceptUrlForToken(quote.token);
+    const safeLink = escapeEmailHtml(link);
+    const safeContact = escapeEmailHtml(quote.contactName || "there");
+    const safeCompany = escapeEmailHtml(quote.companyName || "");
+    const safeQuoteNumber = escapeEmailHtml(quote.quoteNumber);
+    const safeValidUntil = escapeEmailHtml(
+      new Date(quote.validUntil).toLocaleDateString("en-US")
+    );
     const merchandiseTotal = quoteMerchandiseTotal(quote);
     const result = await sendEmail({
       to: quote.email,
@@ -538,23 +546,23 @@ export async function sendSalesQuoteEmail(
         .join("\n"),
       html: `
         <div style="font-family:Arial,sans-serif;color:#0f172a;line-height:1.5">
-          <p>Hello ${quote.contactName || "there"},</p>
-          <p>Please find attached quotation <strong>${quote.quoteNumber}</strong> from Plastipac USA.</p>
+          <p>Hello ${safeContact},</p>
+          <p>Please find attached quotation <strong>${safeQuoteNumber}</strong> from Plastipac USA.</p>
           <p>
-            ${quote.companyName ? `Company: ${quote.companyName}<br/>` : ""}
-            ${quote.contactName ? `Contact: ${quote.contactName}<br/>` : ""}
+            ${safeCompany ? `Company: ${safeCompany}<br/>` : ""}
+            ${quote.contactName ? `Contact: ${safeContact}<br/>` : ""}
             Quote total (merchandise): <strong>$${merchandiseTotal.toFixed(2)} USD</strong><br/>
-            Valid through: ${new Date(quote.validUntil).toLocaleDateString("en-US")}
+            Valid through: ${safeValidUntil}
           </p>
           <p style="color:#475569;font-size:13px">
             Shipping and sales tax are calculated at checkout. Freight is quoted through multiple carriers on our site.
           </p>
           <p>
-            <a href="${link}" style="display:inline-block;background:#0369a1;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700">
+            <a href="${safeLink}" style="display:inline-block;background:#0369a1;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700">
               Review &amp; Accept Quote
             </a>
           </p>
-          <p style="color:#64748b;font-size:13px">Or open: ${link}</p>
+          <p style="color:#64748b;font-size:13px">Or open: ${safeLink}</p>
           <p>Thank you,<br/>Plastipac USA</p>
         </div>
       `,

@@ -15,7 +15,10 @@ export const dynamic = "force-dynamic";
  */
 function authorized(request: NextRequest): boolean {
   const secret = process.env.RESEND_WEBHOOK_SECRET?.trim();
-  if (!secret) return true;
+  // Fail closed in production when the shared secret is not configured.
+  if (!secret) {
+    return process.env.NODE_ENV !== "production";
+  }
   const header = request.headers.get("authorization") || "";
   if (header === `Bearer ${secret}`) return true;
   if (request.nextUrl.searchParams.get("secret") === secret) return true;

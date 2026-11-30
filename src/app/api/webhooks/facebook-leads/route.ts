@@ -18,7 +18,10 @@ export const dynamic = "force-dynamic";
 
 function verifyFacebookSignature(rawBody: string, signatureHeader: string | null): boolean {
   const secret = process.env.FACEBOOK_APP_SECRET?.trim();
-  if (!secret) return true; // allow when secret not configured (dev)
+  // Fail closed outside local/dev so missing secrets cannot accept forged webhooks.
+  if (!secret) {
+    return process.env.NODE_ENV !== "production";
+  }
   if (!signatureHeader?.startsWith("sha256=")) return false;
   const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
   const provided = signatureHeader.slice("sha256=".length);

@@ -36,10 +36,7 @@ export async function GET(
     const stack = error instanceof Error ? error.stack : undefined;
     console.error("[sales-quotes] pdf route", stack || message);
     return NextResponse.json(
-      {
-        error: "Could not generate PDF.",
-        detail: message,
-      },
+      { error: "Could not generate PDF." },
       { status: 500 }
     );
   }
