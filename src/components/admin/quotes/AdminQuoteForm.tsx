@@ -19,7 +19,9 @@ import type {
   SalesQuoteFreightSummary,
   SalesQuoteLineInput,
   SalesQuotePaymentTerms,
+  SalesQuotePdfTemplate,
 } from "@/lib/sales-quotes/types";
+import { SALES_QUOTE_PDF_TEMPLATES } from "@/lib/sales-quotes/types";
 import { priceSalesQuoteLines, salesQuoteTotals } from "@/lib/sales-quotes/totals";
 
 function defaultValidUntil(): string {
@@ -99,6 +101,8 @@ export function AdminQuoteForm({
   const [shippingOverride, setShippingOverride] = useState<string>("");
   const [freightArrangement, setFreightArrangement] =
     useState<SalesQuoteFreightArrangement>("plastipac");
+  const [pdfTemplate, setPdfTemplate] =
+    useState<SalesQuotePdfTemplate>("letter");
   const [taxExempt, setTaxExempt] = useState(false);
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [selectedProductId, setSelectedProductId] = useState(catalog[0]?.id || "");
@@ -308,6 +312,7 @@ export function AdminQuoteForm({
         selectedCarrierQuoteId:
           shippingOverride === "" ? selectedCarrierQuoteId || null : null,
         freightArrangement,
+        pdfTemplate,
         taxExempt,
       });
       if (!result.success || !result.quote) {
@@ -556,6 +561,44 @@ export function AdminQuoteForm({
             placeholder="Lead time, special instructions, acceptance notes…"
           />
         </label>
+
+        <fieldset className="space-y-2">
+          <legend className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Plantilla PDF
+          </legend>
+          <p className="text-xs text-slate-500">
+            Elige el diseño del PDF que se descarga y se envía por correo.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {SALES_QUOTE_PDF_TEMPLATES.map((option) => {
+              const checked = pdfTemplate === option.id;
+              return (
+                <label
+                  key={option.id}
+                  className={`flex items-start gap-3 rounded-xl border px-3 py-3 text-sm cursor-pointer ${
+                    checked
+                      ? "border-sky-300 bg-sky-50/80"
+                      : "border-slate-200 bg-slate-50/80"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="pdfTemplate"
+                    className="mt-1"
+                    checked={checked}
+                    onChange={() => setPdfTemplate(option.id)}
+                  />
+                  <span>
+                    <span className="font-bold text-slate-900">{option.label}</span>
+                    <span className="block text-xs text-slate-500 mt-0.5">
+                      {option.description}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
       </section>
 
       <section

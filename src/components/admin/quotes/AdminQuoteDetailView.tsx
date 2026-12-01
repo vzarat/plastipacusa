@@ -4,9 +4,16 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Copy, Download, Loader2, Mail, ExternalLink } from "lucide-react";
-import { sendSalesQuoteEmail } from "@/actions/sales-quotes";
+import {
+  sendSalesQuoteEmail,
+  updateSalesQuotePdfTemplate,
+} from "@/actions/sales-quotes";
 import { quoteMerchandiseTotal } from "@/lib/sales-quotes/totals";
-import type { SalesQuoteRecord } from "@/lib/sales-quotes/types";
+import type {
+  SalesQuotePdfTemplate,
+  SalesQuoteRecord,
+} from "@/lib/sales-quotes/types";
+import { SALES_QUOTE_PDF_TEMPLATES } from "@/lib/sales-quotes/types";
 
 function money(amount: number) {
   return `$${Number(amount || 0).toLocaleString("en-US", {
@@ -47,6 +54,23 @@ export function AdminQuoteDetailView({
         sentAt: new Date().toISOString(),
       }));
       toast.success(`Quote emailed to ${current.email}`);
+    });
+  };
+
+  const changePdfTemplate = (next: SalesQuotePdfTemplate) => {
+    if (next === current.pdfTemplate) return;
+    startTransition(async () => {
+      const result = await updateSalesQuotePdfTemplate(current.id, next);
+      if (!result.success || !result.quote) {
+        toast.error(result.error || "Could not update PDF template.");
+        return;
+      }
+      setCurrent(result.quote);
+      toast.success(
+        next === "classic"
+          ? "PDF template: Clásica"
+          : "PDF template: Carta (nueva)"
+      );
     });
   };
 
@@ -159,6 +183,41 @@ export function AdminQuoteDetailView({
               ? "PDF shows merchandise + Warp freight suggestion (not billed by Plastipac)."
               : "PDF shows merchandise only. Tax and shipping are calculated at checkout."}
           </p>
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              Plantilla PDF
+            </p>
+            <div className="grid gap-1.5">
+              {SALES_QUOTE_PDF_TEMPLATES.map((option) => {
+                const checked = current.pdfTemplate === option.id;
+                return (
+                  <label
+                    key={option.id}
+                    className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[12px] cursor-pointer ${
+                      checked
+                        ? "border-sky-300 bg-sky-50"
+                        : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="pdfTemplate"
+                      className="mt-0.5"
+                      checked={checked}
+                      disabled={pending}
+                      onChange={() => changePdfTemplate(option.id)}
+                    />
+                    <span>
+                      <span className="font-bold text-slate-900">{option.label}</span>
+                      <span className="block text-[11px] text-slate-500">
+                        {option.description}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
           <div className="pt-3 border-t border-slate-100 space-y-1 text-[12px] text-slate-600">
             <p>Terms: {current.paymentTerms === "net_30" ? "Net 30" : "Prepayment"}</p>
             <p>Valid: {new Date(current.validUntil).toLocaleDateString("en-US")}</p>

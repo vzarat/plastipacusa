@@ -1,0 +1,563 @@
+import {
+  PDFDocument,
+  StandardFonts,
+  rgb,
+  type PDFFont,
+  type PDFPage,
+} from "pdf-lib";
+import { QUOTE_LOGO_DATA_URI } from "./logo-data";
+import { appendSalesQuoteCarrierPage, quoteHasCarrierSheet } from "./pdf";
+import { quoteMerchandiseTotal } from "./totals";
+import type { SalesQuoteRecord } from "./types";
+
+const PAGE_WIDTH = 612;
+const PAGE_HEIGHT = 792;
+const MARGIN_X = 40;
+const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2;
+
+const SLATE = rgb(0.06, 0.09, 0.16);
+const MUTED = rgb(0.39, 0.45, 0.55);
+const SKY = rgb(0.01, 0.41, 0.63);
+const BORDER = rgb(0.8, 0.84, 0.88);
+const ROW_BORDER = rgb(0.89, 0.91, 0.94);
+const HEADER_BG = rgb(0.95, 0.96, 0.98);
+const NOTICE_BG = rgb(0.97, 0.98, 0.99);
+
+function money(amount: number): string {
+  return `$${Number(amount || 0).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function termsLabel(terms: string): string {
+  return terms === "net_30"
+    ? "Net 30 (approved credit)"
+    : "Prepayment required";
+}
+
+function formatIssuedAt(iso?: string | null): string {
+  const date = iso ? new Date(iso) : new Date();
+  return date.toLocaleString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZoneName: "short",
+  });
+}
+
+function formatValidUntil(iso: string): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return iso || "—";
+  return date.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function logoBytes(): Uint8Array | null {
+  const match = QUOTE_LOGO_DATA_URI.match(/^data:image\/png;base64,(.+)$/);
+  if (!match?.[1]) return null;
+  try {
+    return Uint8Array.from(Buffer.from(match[1], "base64"));
+  } catch {
+    return null;
+  }
+}
+
+function drawText(
+  page: PDFPage,
+  text: string,
+  x: number,
+  y: number,
+  font: PDFFont,
+  size: number,
+  color = SLATE,
+  options?: { maxWidth?: number; align?: "left" | "right" }
+) {
+  let value = text || "";
+  if (options?.maxWidth) {
+    while (
+      value.length > 3 &&
+      font.widthOfTextAtSize(value, size) > options.maxWidth
+    ) {
+      value = `${value.slice(0, -4)}…`;
+    }
+  }
+  const width = font.widthOfTextAtSize(value, size);
+  const drawX = options?.align === "right" ? x - width : x;
+  page.drawText(value, { x: drawX, y, size, font, color });
+  return width;
+}
+
+function wrapText(
+  text: string,
+  font: PDFFont,
+  size: number,
+  maxWidth: number
+): string[] {
+  const words = (text || "").split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i += 1) {
+    const next = `${current} ${words[i]}`;
+    if (font.widthOfTextAtSize(next, size) <= maxWidth) current = next;
+    else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+function lineDetail(line: SalesQuoteRecord["items"][number]): string {
+  if (line.application === "machine") {
+    return `${line.tierLabel} · ${line.rollsPerPackage} rolls`;
+  }
+  if (line.boxesPerPackage > 1) {
+    return `${line.tierLabel} · ${line.boxesPerPackage} boxes`;
+  }
+  return `${line.tierLabel} · 1 box`;
+}
+
+/** Original blue sales-quote layout (pre–Centeno letter). */
+export async function buildSalesQuoteClassicPdfBuffer(input: {
+  quote: SalesQuoteRecord;
+  acceptUrl: string;
+  issuedAt?: string | null;
+}): Promise<Buffer> {
+  const { quote, acceptUrl } = input;
+  const merchandiseTotal = quoteMerchandiseTotal(quote);
+  const issuedSource =
+    input.issuedAt || quote.sentAt || quote.updatedAt || quote.createdAt;
+  const issuedLabel = formatIssuedAt(issuedSource);
+  const validUntil = formatValidUntil(quote.validUntil);
+  const issuedDateShort = (() => {
+    const date = issuedSource ? new Date(issuedSource) : new Date();
+    const dd = String(date.getDate()).padStart(2, "0");
+    const mm = String(date.getMonth() + 1).padStart(2, "0");
+    return `${dd}/${mm}/${date.getFullYear()}`;
+  })();
+
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(`${quote.quoteNumber} — Plastipac USA`);
+  pdf.setAuthor("Plastipac USA");
+  pdf.setSubject(
+    `Sales quote for ${
+      quote.companyName || quote.contactName || quote.phone || "prospect"
+    }`
+  );
+
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+
+  let logo = null as Awaited<ReturnType<typeof pdf.embedPng>> | null;
+  const bytes = logoBytes();
+  if (bytes) {
+    try {
+      logo = await pdf.embedPng(bytes);
+    } catch {
+      logo = null;
+    }
+  }
+
+  const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+  let y = PAGE_HEIGHT - 32;
+
+  // Header
+  if (logo) {
+    const logoW = 168;
+    const logoH = (logo.height / logo.width) * logoW;
+    page.drawImage(logo, {
+      x: MARGIN_X,
+      y: y - logoH,
+      width: logoW,
+      height: logoH,
+    });
+    y -= logoH + 4;
+  } else {
+    drawText(page, "Plastipac USA", MARGIN_X, y - 16, bold, 18, SKY);
+    y -= 22;
+  }
+  drawText(
+    page,
+    "Industrial stretch film · Manual & Automatic",
+    MARGIN_X,
+    y,
+    font,
+    8,
+    MUTED
+  );
+  y -= 11;
+  drawText(
+    page,
+    "contact@plastipacusa.com · plastipacusa.com",
+    MARGIN_X,
+    y,
+    font,
+    8,
+    MUTED
+  );
+
+  const metaX = PAGE_WIDTH - MARGIN_X;
+  let metaY = PAGE_HEIGHT - 40;
+  drawText(page, "SALES QUOTE", metaX, metaY, bold, 13, SLATE, {
+    align: "right",
+  });
+  metaY -= 14;
+  drawText(page, quote.quoteNumber, metaX, metaY, font, 8, MUTED, {
+    align: "right",
+  });
+  metaY -= 12;
+  drawText(page, `Issued: ${issuedLabel}`, metaX, metaY, font, 8, MUTED, {
+    align: "right",
+    maxWidth: 210,
+  });
+  metaY -= 12;
+  drawText(page, `Valid through ${validUntil}`, metaX, metaY, font, 8, MUTED, {
+    align: "right",
+  });
+  metaY -= 12;
+  drawText(
+    page,
+    termsLabel(quote.paymentTerms),
+    metaX,
+    metaY,
+    font,
+    8,
+    MUTED,
+    { align: "right" }
+  );
+
+  y = Math.min(y, metaY) - 14;
+  page.drawLine({
+    start: { x: MARGIN_X, y },
+    end: { x: PAGE_WIDTH - MARGIN_X, y },
+    thickness: 2,
+    color: SKY,
+  });
+  y -= 18;
+
+  // Prepared For / Quote Scope
+  const colW = CONTENT_WIDTH / 2 - 8;
+  drawText(page, "PREPARED FOR", MARGIN_X, y, bold, 9, SKY);
+  drawText(page, "QUOTE SCOPE", MARGIN_X + colW + 16, y, bold, 9, SKY);
+  y -= 14;
+
+  const leftLines = [
+    { text: quote.companyName || "—", bold: true, color: SLATE },
+    { text: quote.contactName || "", bold: false, color: MUTED },
+    { text: quote.email || "", bold: false, color: MUTED },
+    { text: quote.phone || "", bold: false, color: MUTED },
+    {
+      text: [
+        quote.shippingZip ? `Ship ZIP ${quote.shippingZip}` : null,
+        quote.shippingCity || null,
+        quote.shippingState || null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      bold: false,
+      color: MUTED,
+    },
+  ].filter((row) => row.text);
+
+  const freightMode = quote.freightSummary?.mode || "none";
+  const hasFreight =
+    freightMode === "warp_ltl" ||
+    freightMode === "free_local" ||
+    freightMode === "manual" ||
+    Number(quote.shippingAmount || 0) > 0;
+
+  const rightLines = [
+    {
+      text: hasFreight
+        ? "Merchandise + freight quote (see page 2 when attached)."
+        : "Merchandise only — shipping and sales tax are calculated at checkout.",
+      bold: false,
+      color: MUTED,
+    },
+    {
+      text: `Est. pallets: ${Number(quote.palletCount || 0).toFixed(2)}`,
+      bold: false,
+      color: MUTED,
+    },
+    Number(quote.weightLbs || 0) > 0
+      ? {
+          text: `Est. product weight: ${Number(quote.weightLbs || 0).toLocaleString("en-US")} lbs`,
+          bold: false,
+          color: MUTED,
+        }
+      : null,
+  ].filter(Boolean) as Array<{ text: string; bold: boolean; color: typeof SLATE }>;
+
+  let leftY = y;
+  for (const row of leftLines) {
+    drawText(
+      page,
+      row.text,
+      MARGIN_X,
+      leftY,
+      row.bold ? bold : font,
+      9,
+      row.color,
+      { maxWidth: colW }
+    );
+    leftY -= 12;
+  }
+  let rightY = y;
+  for (const row of rightLines) {
+    const wrapped = wrapText(row.text, font, 8, colW);
+    for (const line of wrapped) {
+      drawText(page, line, MARGIN_X + colW + 16, rightY, font, 8, row.color, {
+        maxWidth: colW,
+      });
+      rightY -= 11;
+    }
+  }
+  y = Math.min(leftY, rightY) - 10;
+
+  // Line items
+  drawText(page, "LINE ITEMS", MARGIN_X, y, bold, 9, SKY);
+  y -= 8;
+
+  const cols = {
+    desc: { x: MARGIN_X, w: CONTENT_WIDTH * 0.42 },
+    sku: { x: MARGIN_X + CONTENT_WIDTH * 0.42, w: CONTENT_WIDTH * 0.18 },
+    qty: { x: MARGIN_X + CONTENT_WIDTH * 0.6, w: CONTENT_WIDTH * 0.1 },
+    unit: { x: MARGIN_X + CONTENT_WIDTH * 0.7, w: CONTENT_WIDTH * 0.15 },
+    total: { x: MARGIN_X + CONTENT_WIDTH * 0.85, w: CONTENT_WIDTH * 0.15 },
+  };
+  const headerH = 20;
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - headerH,
+    width: CONTENT_WIDTH,
+    height: headerH,
+    color: HEADER_BG,
+    borderColor: BORDER,
+    borderWidth: 1,
+  });
+  drawText(page, "Description", cols.desc.x + 4, y - 13, bold, 8, SLATE);
+  drawText(page, "SKU", cols.sku.x + 4, y - 13, bold, 8, SLATE);
+  drawText(page, "Qty", cols.qty.x + cols.qty.w - 4, y - 13, bold, 8, SLATE, {
+    align: "right",
+  });
+  drawText(page, "Unit", cols.unit.x + cols.unit.w - 4, y - 13, bold, 8, SLATE, {
+    align: "right",
+  });
+  drawText(
+    page,
+    "Total",
+    cols.total.x + cols.total.w - 4,
+    y - 13,
+    bold,
+    8,
+    SLATE,
+    { align: "right" }
+  );
+  y -= headerH;
+
+  for (const line of quote.items) {
+    const title = line.productName || line.sku;
+    const detail = lineDetail(line);
+    const rowH = 28;
+    if (y - rowH < 90) break;
+    page.drawLine({
+      start: { x: MARGIN_X, y },
+      end: { x: PAGE_WIDTH - MARGIN_X, y },
+      thickness: 0.75,
+      color: ROW_BORDER,
+    });
+    drawText(page, title, cols.desc.x + 4, y - 12, font, 8, SLATE, {
+      maxWidth: cols.desc.w - 8,
+    });
+    drawText(page, detail, cols.desc.x + 4, y - 22, font, 7.5, MUTED, {
+      maxWidth: cols.desc.w - 8,
+    });
+    drawText(page, line.sku, cols.sku.x + 4, y - 12, font, 8, SLATE, {
+      maxWidth: cols.sku.w - 8,
+    });
+    drawText(
+      page,
+      String(line.quantity),
+      cols.qty.x + cols.qty.w - 4,
+      y - 12,
+      font,
+      8,
+      SLATE,
+      { align: "right" }
+    );
+    drawText(
+      page,
+      money(line.unitPrice),
+      cols.unit.x + cols.unit.w - 4,
+      y - 12,
+      font,
+      8,
+      SLATE,
+      { align: "right" }
+    );
+    drawText(
+      page,
+      money(line.lineTotal),
+      cols.total.x + cols.total.w - 4,
+      y - 12,
+      font,
+      8,
+      SLATE,
+      { align: "right" }
+    );
+    y -= rowH;
+  }
+  page.drawLine({
+    start: { x: MARGIN_X, y },
+    end: { x: PAGE_WIDTH - MARGIN_X, y },
+    thickness: 0.75,
+    color: ROW_BORDER,
+  });
+  y -= 16;
+
+  // Totals box
+  const boxW = 210;
+  const boxX = PAGE_WIDTH - MARGIN_X - boxW;
+  const totalsRows: Array<{ label: string; value: string; strong?: boolean }> = [
+    { label: "Subtotal", value: money(quote.subtotal) },
+  ];
+  if (quote.discountAmount > 0) {
+    totalsRows.push({
+      label: "Discount",
+      value: `-${money(quote.discountAmount)}`,
+    });
+  }
+  totalsRows.push({
+    label: "Quote total (USD)",
+    value: money(merchandiseTotal),
+    strong: true,
+  });
+  const boxH = 12 + totalsRows.length * 14 + (quote.discountAmount > 0 ? 6 : 0);
+  page.drawRectangle({
+    x: boxX,
+    y: y - boxH,
+    width: boxW,
+    height: boxH,
+    borderColor: BORDER,
+    borderWidth: 1,
+  });
+  let tY = y - 14;
+  for (const row of totalsRows) {
+    if (row.strong) {
+      page.drawLine({
+        start: { x: boxX + 8, y: tY + 8 },
+        end: { x: boxX + boxW - 8, y: tY + 8 },
+        thickness: 0.75,
+        color: rgb(0.58, 0.64, 0.72),
+      });
+      tY -= 4;
+    }
+    drawText(
+      page,
+      row.label,
+      boxX + 10,
+      tY,
+      row.strong ? bold : font,
+      9,
+      SLATE
+    );
+    drawText(
+      page,
+      row.value,
+      boxX + boxW - 10,
+      tY,
+      row.strong ? bold : font,
+      9,
+      SLATE,
+      { align: "right" }
+    );
+    tY -= 14;
+  }
+  y -= boxH + 14;
+
+  // Notice
+  const noticeLines = hasFreight
+    ? [
+        "Freight is quoted on this sheet (carrier detail on page 2 when attached).",
+        "Sales tax may still be calculated at checkout depending on the customer.",
+      ]
+    : [
+        "Product pricing only. Sales tax and shipping are calculated at checkout.",
+        "Freight is quoted through multiple carriers on our site, so rates depend on",
+        "destination and the service you select.",
+      ];
+  const noticeH = 28 + noticeLines.length * 10;
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - noticeH,
+    width: CONTENT_WIDTH,
+    height: noticeH,
+    color: NOTICE_BG,
+    borderColor: ROW_BORDER,
+    borderWidth: 1,
+  });
+  drawText(page, "Shipping & tax", MARGIN_X + 9, y - 14, bold, 8, SKY);
+  let nY = y - 26;
+  for (const line of noticeLines) {
+    drawText(page, line, MARGIN_X + 9, nY, font, 7.5, MUTED, {
+      maxWidth: CONTENT_WIDTH - 18,
+    });
+    nY -= 10;
+  }
+  y -= noticeH + 12;
+
+  if (quote.notes?.trim()) {
+    drawText(page, "NOTES", MARGIN_X, y, bold, 9, SKY);
+    y -= 12;
+    for (const line of wrapText(quote.notes.trim(), font, 8, CONTENT_WIDTH)) {
+      if (y < 70) break;
+      drawText(page, line, MARGIN_X, y, font, 8, SLATE);
+      y -= 11;
+    }
+  }
+
+  // Footer
+  page.drawLine({
+    start: { x: MARGIN_X, y: 42 },
+    end: { x: PAGE_WIDTH - MARGIN_X, y: 42 },
+    thickness: 0.75,
+    color: ROW_BORDER,
+  });
+  drawText(page, `Accept online: ${acceptUrl}`, MARGIN_X, 30, font, 7.5, MUTED, {
+    maxWidth: CONTENT_WIDTH,
+  });
+  drawText(
+    page,
+    "Prices in USD. This document is a sales quotation, not an invoice.",
+    MARGIN_X,
+    18,
+    font,
+    7.5,
+    MUTED,
+    { maxWidth: CONTENT_WIDTH }
+  );
+
+  if (quoteHasCarrierSheet(quote)) {
+    appendSalesQuoteCarrierPage({
+      pdf,
+      quote,
+      font,
+      bold,
+      logo,
+      issuedDate: issuedDateShort.slice(0, 32),
+      merchandiseTotal,
+    });
+  }
+
+  const pdfBytes = await pdf.save();
+  return Buffer.from(pdfBytes);
+}

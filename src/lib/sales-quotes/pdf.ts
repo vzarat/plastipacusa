@@ -521,12 +521,7 @@ export async function buildSalesQuotePdfBuffer(input: {
 
   y -= subtotalH + 14;
 
-  const freightMode = quote.freightSummary?.mode || "none";
-  const hasCarrierSheet =
-    freightMode === "warp_ltl" ||
-    freightMode === "free_local" ||
-    freightMode === "manual" ||
-    Number(quote.shippingAmount || 0) > 0;
+  const hasCarrierSheet = quoteHasCarrierSheet(quote);
   const zipOnlyEstimate =
     Boolean(quote.freightSummary?.zipOnlyEstimate) ||
     (hasCarrierSheet &&
@@ -616,7 +611,7 @@ export async function buildSalesQuotePdfBuffer(input: {
   void tableRight;
 
   if (hasCarrierSheet) {
-    drawCarrierQuotePage({
+    appendSalesQuoteCarrierPage({
       pdf,
       quote,
       font,
@@ -631,7 +626,18 @@ export async function buildSalesQuotePdfBuffer(input: {
   return Buffer.from(pdfBytes);
 }
 
-function drawCarrierQuotePage(input: {
+export function quoteHasCarrierSheet(quote: SalesQuoteRecord): boolean {
+  const freightMode = quote.freightSummary?.mode || "none";
+  return (
+    freightMode === "warp_ltl" ||
+    freightMode === "free_local" ||
+    freightMode === "manual" ||
+    Number(quote.shippingAmount || 0) > 0
+  );
+}
+
+/** Shared freight / carrier page (letter + classic). */
+export function appendSalesQuoteCarrierPage(input: {
   pdf: PDFDocument;
   quote: SalesQuoteRecord;
   font: PDFFont;

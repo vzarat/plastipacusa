@@ -5,6 +5,7 @@ import type {
   SalesQuoteRecord,
   SalesQuoteStatus,
 } from "./types";
+import { normalizeSalesQuotePdfTemplate } from "./types";
 
 function money(value: unknown): number {
   const amount = Number(value);
@@ -48,6 +49,7 @@ export function mapSalesQuoteRow(row: Record<string, unknown>): SalesQuoteRecord
     palletCount: money(row.pallet_count),
     weightLbs: money(row.weight_lbs),
     freightSummary: freight,
+    pdfTemplate: normalizeSalesQuotePdfTemplate(row.pdf_template),
     createdBy: row.created_by ? String(row.created_by) : null,
     sentAt: row.sent_at ? String(row.sent_at) : null,
     viewedAt: row.viewed_at ? String(row.viewed_at) : null,

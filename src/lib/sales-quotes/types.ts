@@ -46,6 +46,32 @@ export type SalesQuoteFreightMode =
 /** Who books the truck for this quote sheet. */
 export type SalesQuoteFreightArrangement = "plastipac" | "customer";
 
+/** PDF layout the admin picks when creating/sending the quote. */
+export type SalesQuotePdfTemplate = "classic" | "letter";
+
+export const SALES_QUOTE_PDF_TEMPLATES: Array<{
+  id: SalesQuotePdfTemplate;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: "classic",
+    label: "Clásica",
+    description: "Plantilla original (azul) — Prepared For / line items.",
+  },
+  {
+    id: "letter",
+    label: "Carta (nueva)",
+    description: "Plantilla tipo Centeno — logo grande, NOTE, firma Liliana.",
+  },
+];
+
+export function normalizeSalesQuotePdfTemplate(
+  value: unknown
+): SalesQuotePdfTemplate {
+  return value === "classic" ? "classic" : "letter";
+}
+
 export interface SalesQuoteFreightSummary {
   mode: SalesQuoteFreightMode;
   label: string;
@@ -93,6 +119,7 @@ export interface SalesQuoteRecord {
   palletCount: number;
   weightLbs: number;
   freightSummary: SalesQuoteFreightSummary;
+  pdfTemplate: SalesQuotePdfTemplate;
   createdBy: string | null;
   sentAt: string | null;
   viewedAt: string | null;
@@ -126,6 +153,8 @@ export interface SalesQuoteDraftInput {
    * customer = freight not by us; quote still shows a Warp-suggested LTL rate.
    */
   freightArrangement?: SalesQuoteFreightArrangement;
+  /** classic = original blue PDF; letter = Centeno-style (default). */
+  pdfTemplate?: SalesQuotePdfTemplate;
   taxExempt?: boolean;
 }
 

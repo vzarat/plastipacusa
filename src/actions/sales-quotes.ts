@@ -453,6 +453,8 @@ export async function createSalesQuote(
   const shippingZip = String(input.shippingZip || "").match(/\d{5}/)?.[0] || "";
   const freightArrangement =
     input.freightArrangement === "customer" ? "customer" : "plastipac";
+  const pdfTemplate =
+    input.pdfTemplate === "classic" ? "classic" : "letter";
   // Prospects often only have a name and phone — keep company / email optional.
   // ZIP is required only when Warp / Plastipac calculates freight.
   if (!contactName && !phone) {
@@ -528,6 +530,7 @@ export async function createSalesQuote(
       pallet_count: totals.palletCount,
       weight_lbs: freight.weightLbs,
       freight_summary: freight.freightSummary,
+      pdf_template: pdfTemplate,
       created_by: admin.user.id,
       updated_at: new Date().toISOString(),
     };
@@ -554,6 +557,37 @@ export async function createSalesQuote(
       error: error instanceof Error ? error.message : "Could not create quote.",
     };
   }
+}
+
+export async function updateSalesQuotePdfTemplate(
+  quoteId: string,
+  pdfTemplate: "classic" | "letter"
+): Promise<{ success: boolean; quote?: SalesQuoteRecord; error?: string }> {
+  if (!(await requireAdmin())) {
+    return { success: false, error: "Admin access required." };
+  }
+  const template = pdfTemplate === "classic" ? "classic" : "letter";
+  const supabase = await adminDb();
+  const { data, error } = await supabase
+    .from("sales_quotes")
+    .update({
+      pdf_template: template,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", quoteId)
+    .select("*")
+    .maybeSingle();
+  if (error || !data) {
+    return {
+      success: false,
+      error:
+        error?.message ||
+        "Could not update PDF template. Run the pdf_template migration.",
+    };
+  }
+  revalidatePath("/admin/quotes");
+  revalidatePath(`/admin/quotes/${quoteId}`);
+  return { success: true, quote: mapSalesQuoteRow(data as Record<string, unknown>) };
 }
 
 export async function sendSalesQuoteEmail(
