@@ -57,12 +57,14 @@ export const SALES_QUOTE_PDF_TEMPLATES: Array<{
   {
     id: "classic",
     label: "Clásica",
-    description: "Plantilla original (azul) — Prepared For / line items.",
+    description:
+      "Estilo azul original en las 2 hojas (mercancía + carrier).",
   },
   {
     id: "letter",
     label: "Carta (nueva)",
-    description: "Plantilla tipo Centeno — logo grande, NOTE, firma Liliana.",
+    description:
+      "Estilo Centeno en las 2 hojas (mercancía + carrier / NOTE).",
   },
 ];
 

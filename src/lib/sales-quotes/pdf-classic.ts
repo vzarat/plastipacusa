@@ -3,11 +3,20 @@ import {
   StandardFonts,
   rgb,
   type PDFFont,
+  type PDFImage,
   type PDFPage,
 } from "pdf-lib";
+import {
+  freightCarrierDisclaimerLines,
+  quoteZipOnlyFreight,
+} from "./freight-disclaimer";
 import { QUOTE_LOGO_DATA_URI } from "./logo-data";
-import { freightCarrierDisclaimerLines } from "./freight-disclaimer";
-import { appendSalesQuoteCarrierPage, quoteHasCarrierSheet } from "./pdf";
+import {
+  embedCarrierLogoImage,
+  moneyUsd,
+  quoteHasCarrierSheet,
+  resolveCarrierQuoteFields,
+} from "./pdf-carrier-shared";
 import { quoteMerchandiseTotal } from "./totals";
 import type { SalesQuoteRecord } from "./types";
 
@@ -488,7 +497,7 @@ export async function buildSalesQuoteClassicPdfBuffer(input: {
   // Notice — same freight language as letter template when carrier is attached
   const noticeLines = hasFreight
     ? [
-        "Freight / carrier quote is on page 2 (same sheet for Clásica and Carta).",
+        "Freight / carrier quote continues on page 2 in this same Clásica style.",
         ...freightCarrierDisclaimerLines(quote).slice(1),
       ]
     : [
@@ -552,17 +561,355 @@ export async function buildSalesQuoteClassicPdfBuffer(input: {
   );
 
   if (quoteHasCarrierSheet(quote)) {
-    await appendSalesQuoteCarrierPage({
+    await appendClassicCarrierPage({
       pdf,
       quote,
       font,
       bold,
       logo,
-      issuedDate: issuedDateShort.slice(0, 32),
+      issuedDate: issuedDateShort,
       merchandiseTotal,
     });
   }
 
   const pdfBytes = await pdf.save();
   return Buffer.from(pdfBytes);
+}
+
+/** Classic-template freight page — blue header / slate table to match page 1. */
+async function appendClassicCarrierPage(input: {
+  pdf: PDFDocument;
+  quote: SalesQuoteRecord;
+  font: PDFFont;
+  bold: PDFFont;
+  logo: PDFImage | null;
+  issuedDate: string;
+  merchandiseTotal: number;
+}) {
+  const { pdf, quote, font, bold, logo, issuedDate, merchandiseTotal } = input;
+  const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+  let y = PAGE_HEIGHT - 32;
+
+  if (logo) {
+    const logoW = 168;
+    const logoH = (logo.height / logo.width) * logoW;
+    page.drawImage(logo, {
+      x: MARGIN_X,
+      y: y - logoH,
+      width: logoW,
+      height: logoH,
+    });
+    y -= logoH + 4;
+  } else {
+    drawText(page, "Plastipac USA", MARGIN_X, y - 16, bold, 18, SKY);
+    y -= 22;
+  }
+  drawText(
+    page,
+    "Industrial stretch film · Manual & Automatic",
+    MARGIN_X,
+    y,
+    font,
+    8,
+    MUTED
+  );
+  y -= 11;
+  drawText(
+    page,
+    "contact@plastipacusa.com · plastipacusa.com",
+    MARGIN_X,
+    y,
+    font,
+    8,
+    MUTED
+  );
+
+  const metaX = PAGE_WIDTH - MARGIN_X;
+  let metaY = PAGE_HEIGHT - 40;
+  drawText(page, "FREIGHT / CARRIER", metaX, metaY, bold, 13, SLATE, {
+    align: "right",
+  });
+  metaY -= 14;
+  drawText(page, quote.quoteNumber, metaX, metaY, font, 8, MUTED, {
+    align: "right",
+  });
+  metaY -= 12;
+  drawText(page, `Issued: ${issuedDate}`, metaX, metaY, font, 8, MUTED, {
+    align: "right",
+  });
+  metaY -= 12;
+  drawText(page, "Clásica template · page 2", metaX, metaY, font, 8, MUTED, {
+    align: "right",
+  });
+
+  y = Math.min(y, metaY) - 14;
+  page.drawLine({
+    start: { x: MARGIN_X, y },
+    end: { x: PAGE_WIDTH - MARGIN_X, y },
+    thickness: 2,
+    color: SKY,
+  });
+  y -= 18;
+
+  const {
+    freight,
+    carrierName,
+    serviceLabel,
+    freightAmount,
+    transit,
+    destination,
+  } = resolveCarrierQuoteFields(quote);
+  const carrierLogo = await embedCarrierLogoImage(pdf, carrierName);
+
+  drawText(page, "DESTINATION", MARGIN_X, y, bold, 9, SKY);
+  drawText(page, "MODE", MARGIN_X + CONTENT_WIDTH / 2 + 8, y, bold, 9, SKY);
+  y -= 13;
+  drawText(page, destination, MARGIN_X, y, bold, 9, SLATE, {
+    maxWidth: CONTENT_WIDTH / 2 - 12,
+  });
+  drawText(
+    page,
+    String(freight.mode || "freight").replace(/_/g, " ").toUpperCase(),
+    MARGIN_X + CONTENT_WIDTH / 2 + 8,
+    y,
+    font,
+    9,
+    MUTED,
+    { maxWidth: CONTENT_WIDTH / 2 - 12 }
+  );
+  y -= 18;
+
+  // Carrier logo strip (classic border, not black Centeno panels)
+  const logoStripH = 52;
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - logoStripH,
+    width: CONTENT_WIDTH,
+    height: logoStripH,
+    color: HEADER_BG,
+    borderColor: BORDER,
+    borderWidth: 1,
+  });
+  if (carrierLogo) {
+    const maxH = 36;
+    const maxW = 120;
+    const scale = Math.min(maxW / carrierLogo.width, maxH / carrierLogo.height);
+    const drawW = carrierLogo.width * scale;
+    const drawH = carrierLogo.height * scale;
+    page.drawImage(carrierLogo, {
+      x: MARGIN_X + 12,
+      y: y - logoStripH / 2 - drawH / 2,
+      width: drawW,
+      height: drawH,
+    });
+    drawText(
+      page,
+      carrierName,
+      MARGIN_X + 12 + drawW + 14,
+      y - logoStripH / 2 - 4,
+      bold,
+      11,
+      SLATE,
+      { maxWidth: CONTENT_WIDTH - drawW - 40 }
+    );
+  } else {
+    drawText(page, carrierName, MARGIN_X + 14, y - 22, bold, 12, SLATE, {
+      maxWidth: CONTENT_WIDTH - 28,
+    });
+    drawText(
+      page,
+      "External carrier (logo unavailable)",
+      MARGIN_X + 14,
+      y - 38,
+      font,
+      8,
+      MUTED
+    );
+  }
+  y -= logoStripH + 14;
+
+  drawText(page, "CARRIER QUOTE", MARGIN_X, y, bold, 9, SKY);
+  y -= 8;
+
+  const cols = {
+    carrier: { x: MARGIN_X, w: CONTENT_WIDTH * 0.34 },
+    service: { x: MARGIN_X + CONTENT_WIDTH * 0.34, w: CONTENT_WIDTH * 0.28 },
+    transit: { x: MARGIN_X + CONTENT_WIDTH * 0.62, w: CONTENT_WIDTH * 0.16 },
+    freightCol: { x: MARGIN_X + CONTENT_WIDTH * 0.78, w: CONTENT_WIDTH * 0.22 },
+  };
+  const headerH = 20;
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - headerH,
+    width: CONTENT_WIDTH,
+    height: headerH,
+    color: HEADER_BG,
+    borderColor: BORDER,
+    borderWidth: 1,
+  });
+  drawText(page, "Carrier", cols.carrier.x + 4, y - 13, bold, 8, SLATE);
+  drawText(page, "Service", cols.service.x + 4, y - 13, bold, 8, SLATE);
+  drawText(
+    page,
+    "Transit",
+    cols.transit.x + cols.transit.w - 4,
+    y - 13,
+    bold,
+    8,
+    SLATE,
+    { align: "right" }
+  );
+  drawText(
+    page,
+    "Freight",
+    cols.freightCol.x + cols.freightCol.w - 4,
+    y - 13,
+    bold,
+    8,
+    SLATE,
+    { align: "right" }
+  );
+  y -= headerH;
+
+  const rowH = 28;
+  page.drawLine({
+    start: { x: MARGIN_X, y },
+    end: { x: PAGE_WIDTH - MARGIN_X, y },
+    thickness: 0.75,
+    color: ROW_BORDER,
+  });
+  drawText(page, carrierName, cols.carrier.x + 4, y - 12, bold, 8, SLATE, {
+    maxWidth: cols.carrier.w - 8,
+  });
+  drawText(page, serviceLabel, cols.service.x + 4, y - 12, font, 8, SLATE, {
+    maxWidth: cols.service.w - 8,
+  });
+  drawText(
+    page,
+    transit,
+    cols.transit.x + cols.transit.w - 4,
+    y - 12,
+    font,
+    8,
+    SLATE,
+    { align: "right" }
+  );
+  drawText(
+    page,
+    moneyUsd(freightAmount),
+    cols.freightCol.x + cols.freightCol.w - 4,
+    y - 12,
+    bold,
+    8,
+    SLATE,
+    { align: "right" }
+  );
+  y -= rowH;
+  page.drawLine({
+    start: { x: MARGIN_X, y },
+    end: { x: PAGE_WIDTH - MARGIN_X, y },
+    thickness: 0.75,
+    color: ROW_BORDER,
+  });
+  y -= 16;
+
+  drawText(page, "SHIPMENT SUMMARY", MARGIN_X, y, bold, 9, SKY);
+  y -= 14;
+  const summaryRows: Array<[string, string]> = [
+    ["Merchandise total (page 1)", moneyUsd(merchandiseTotal)],
+    ["Freight / carrier", moneyUsd(freightAmount)],
+    ["Quote total with freight", moneyUsd(merchandiseTotal + freightAmount)],
+    ["Est. pallets", Number(quote.palletCount || 0).toFixed(2)],
+    [
+      "Est. weight",
+      `${Number(quote.weightLbs || 0).toLocaleString("en-US")} lbs`,
+    ],
+  ];
+  if (freight.quoteId) {
+    summaryRows.push(["Carrier quote ID", String(freight.quoteId)]);
+  }
+  for (const [label, value] of summaryRows) {
+    drawText(page, label, MARGIN_X + 2, y, font, 9, MUTED);
+    drawText(page, value, PAGE_WIDTH - MARGIN_X, y, bold, 9, SLATE, {
+      align: "right",
+      maxWidth: CONTENT_WIDTH * 0.5,
+    });
+    y -= 13;
+  }
+
+  const pieces = freight.pieces || [];
+  if (pieces.length > 0 && y > 200) {
+    y -= 8;
+    drawText(page, "FREIGHT PIECES", MARGIN_X, y, bold, 9, SKY);
+    y -= 14;
+    for (const piece of pieces.slice(0, 8)) {
+      const line = [
+        `${piece.quantity}× ${piece.packaging}`,
+        piece.dimensionLabel || null,
+        `${Number(piece.weightLbs || 0).toLocaleString("en-US")} lbs`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      drawText(page, line, MARGIN_X + 2, y, font, 8, SLATE, {
+        maxWidth: CONTENT_WIDTH - 4,
+      });
+      y -= 11;
+      if (y < 160) break;
+    }
+  }
+
+  const zipOnly = quoteZipOnlyFreight(quote);
+  const disclaimer = freightCarrierDisclaimerLines(quote);
+  const wrapped: string[] = [];
+  for (const line of disclaimer) {
+    wrapped.push(...wrapText(line, font, 7.5, CONTENT_WIDTH - 18));
+  }
+  y -= 12;
+  const boxH = 28 + wrapped.length * 10;
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: Math.max(48, y - boxH),
+    width: CONTENT_WIDTH,
+    height: boxH,
+    color: NOTICE_BG,
+    borderColor: ROW_BORDER,
+    borderWidth: 1,
+  });
+  let dY = Math.max(48, y - boxH) + boxH - 14;
+  drawText(page, wrapped[0] || "CARRIER NOTICE", MARGIN_X + 9, dY, bold, 8, SKY);
+  dY -= 12;
+  for (let i = 1; i < wrapped.length; i += 1) {
+    drawText(page, wrapped[i], MARGIN_X + 9, dY, font, 7.5, MUTED, {
+      maxWidth: CONTENT_WIDTH - 18,
+    });
+    dY -= 10;
+  }
+
+  page.drawLine({
+    start: { x: MARGIN_X, y: 42 },
+    end: { x: PAGE_WIDTH - MARGIN_X, y: 42 },
+    thickness: 0.75,
+    color: ROW_BORDER,
+  });
+  drawText(
+    page,
+    zipOnly
+      ? "ZIP/incomplete address — carrier & rate may vary. External Warp recommendation."
+      : "External carrier via Warp ecommerce recommendation — not operated by Plastipac.",
+    MARGIN_X,
+    28,
+    font,
+    7.5,
+    MUTED,
+    { maxWidth: CONTENT_WIDTH }
+  );
+  drawText(
+    page,
+    "Clásica style · page 2 of 2",
+    MARGIN_X,
+    16,
+    font,
+    7.5,
+    MUTED
+  );
 }

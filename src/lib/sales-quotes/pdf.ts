@@ -6,15 +6,22 @@ import {
   type PDFImage,
   type PDFPage,
 } from "pdf-lib";
-import { carrierLogoSources } from "@/lib/shipping/carrier-logo";
 import {
   freightCarrierDisclaimerLines,
   freightNoteLinesForLetter,
   quoteZipOnlyFreight,
 } from "./freight-disclaimer";
 import { QUOTE_LOGO_DATA_URI } from "./logo-data";
+import {
+  embedCarrierLogoImage,
+  moneyUsd,
+  quoteHasCarrierSheet,
+  resolveCarrierQuoteFields,
+} from "./pdf-carrier-shared";
 import { quoteMerchandiseTotal } from "./totals";
 import type { SalesQuoteRecord } from "./types";
+
+export { quoteHasCarrierSheet } from "./pdf-carrier-shared";
 
 const PAGE_WIDTH = 612;
 const PAGE_HEIGHT = 792;
@@ -623,86 +630,7 @@ export async function buildSalesQuotePdfBuffer(input: {
   return Buffer.from(pdfBytes);
 }
 
-export function quoteHasCarrierSheet(quote: SalesQuoteRecord): boolean {
-  const freightMode = quote.freightSummary?.mode || "none";
-  return (
-    freightMode === "warp_ltl" ||
-    freightMode === "free_local" ||
-    freightMode === "manual" ||
-    Number(quote.shippingAmount || 0) > 0
-  );
-}
-
-async function toPdfPngBytes(raw: Uint8Array): Promise<Uint8Array | null> {
-  try {
-    // sharp is available via Next.js; converts SVG / WebP / GIF → PNG for pdf-lib.
-    const sharp = (await import("sharp")).default;
-    const png = await sharp(Buffer.from(raw))
-      .resize({ width: 360, height: 120, fit: "inside", withoutEnlargement: true })
-      .png()
-      .toBuffer();
-    return new Uint8Array(png);
-  } catch {
-    return null;
-  }
-}
-
-async function embedCarrierLogoImage(
-  pdf: PDFDocument,
-  carrierName: string
-): Promise<PDFImage | null> {
-  const sources = carrierLogoSources(undefined, carrierName);
-  for (const url of sources) {
-    try {
-      const response = await fetch(url, {
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (!response.ok) continue;
-      const contentType = String(
-        response.headers.get("content-type") || ""
-      ).toLowerCase();
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (!bytes.length) continue;
-
-      const lowerUrl = url.toLowerCase();
-      const looksPng = contentType.includes("png") || lowerUrl.includes(".png");
-      const looksJpg =
-        contentType.includes("jpeg") ||
-        contentType.includes("jpg") ||
-        lowerUrl.includes(".jpg") ||
-        lowerUrl.includes(".jpeg");
-
-      if (looksPng) {
-        try {
-          return await pdf.embedPng(bytes);
-        } catch {
-          /* convert below */
-        }
-      }
-      if (looksJpg) {
-        try {
-          return await pdf.embedJpg(bytes);
-        } catch {
-          /* convert below */
-        }
-      }
-
-      const converted = await toPdfPngBytes(bytes);
-      if (converted) {
-        try {
-          return await pdf.embedPng(converted);
-        } catch {
-          /* next source */
-        }
-      }
-    } catch {
-      /* next source */
-    }
-  }
-  return null;
-}
-
-/** Shared freight / carrier page (letter + classic) — same layout for both templates. */
+/** Letter-template freight page (Centeno black panels) — page 2 matches page 1 style. */
 export async function appendSalesQuoteCarrierPage(input: {
   pdf: PDFDocument;
   quote: SalesQuoteRecord;
@@ -740,24 +668,13 @@ export async function appendSalesQuoteCarrierPage(input: {
   y -= 14;
   drawText(
     page,
-    `Attached to sales quote ${quote.quoteNumber} · ${issuedDate}`,
+    `Attached to sales quote ${quote.quoteNumber} · ${issuedDate} · Carta template`,
     centerX,
     y,
     font,
     9,
     MUTED,
     { align: "center" }
-  );
-  y -= 12;
-  drawText(
-    page,
-    "Same carrier sheet for Clásica and Carta templates · Warp ecommerce recommendation",
-    centerX,
-    y,
-    font,
-    7.5,
-    MUTED,
-    { align: "center", maxWidth: CONTENT_WIDTH }
   );
   y -= 16;
 
@@ -769,36 +686,17 @@ export async function appendSalesQuoteCarrierPage(input: {
   });
   y -= 18;
 
-  const destParts = [
-    quote.shippingZip ? `ZIP ${quote.shippingZip}` : null,
-    quote.shippingCity || null,
-    quote.shippingState || null,
-  ].filter(Boolean);
-  const destination = destParts.length ? destParts.join(" · ") : "Destination TBD";
+  const {
+    freight,
+    carrierName,
+    serviceLabel,
+    freightAmount,
+    transit,
+    destination,
+  } = resolveCarrierQuoteFields(quote);
 
-  const freight = quote.freightSummary || { mode: "none", label: "" };
-  const carrierName =
-    freight.carrierName ||
-    quote.shippingMethod ||
-    freight.label ||
-    "Carrier TBD";
-  const serviceLabel =
-    freight.mode === "free_local"
-      ? "FREE LOCAL"
-      : freight.mode === "manual"
-        ? "MANUAL"
-        : freight.label && freight.carrierName
-          ? freight.label.replace(`${freight.carrierName} · `, "")
-          : freight.label || "LTL";
-  const freightAmount = Number(quote.shippingAmount || 0);
-  const transit =
-    freight.transitDays != null && Number.isFinite(freight.transitDays)
-      ? `${freight.transitDays} day${freight.transitDays === 1 ? "" : "s"}`
-      : "—";
+  const carrierLogo = await embedCarrierLogoImage(pdf, carrierName);
 
-  const carrierLogo = await embedCarrierLogoImage(pdf, String(carrierName));
-
-  // Meta boxes
   const gap = 20;
   const boxW = (CONTENT_WIDTH - gap) / 2;
   drawLabeledBox(page, font, bold, MARGIN_X, y, boxW, [
@@ -814,7 +712,6 @@ export async function appendSalesQuoteCarrierPage(input: {
   ]);
   y -= 84;
 
-  // Carrier logo + identity strip
   const logoStripH = 52;
   page.drawRectangle({
     x: MARGIN_X,
@@ -838,7 +735,7 @@ export async function appendSalesQuoteCarrierPage(input: {
     });
     drawText(
       page,
-      String(carrierName),
+      carrierName,
       MARGIN_X + 12 + drawW + 14,
       y - logoStripH / 2 - 4,
       bold,
@@ -847,12 +744,12 @@ export async function appendSalesQuoteCarrierPage(input: {
       { maxWidth: CONTENT_WIDTH - drawW - 40 }
     );
   } else {
-    drawText(page, String(carrierName), MARGIN_X + 14, y - 22, bold, 12, BLACK, {
+    drawText(page, carrierName, MARGIN_X + 14, y - 22, bold, 12, BLACK, {
       maxWidth: CONTENT_WIDTH - 28,
     });
     drawText(
       page,
-      "External carrier (logo unavailable for this file format)",
+      "External carrier (logo unavailable)",
       MARGIN_X + 14,
       y - 38,
       font,
@@ -863,7 +760,6 @@ export async function appendSalesQuoteCarrierPage(input: {
   }
   y -= logoStripH + 14;
 
-  // Carrier table
   const headers = [
     { label: "CARRIER", x: MARGIN_X, w: 180 },
     { label: "SERVICE", x: MARGIN_X + 180, w: 140 },
@@ -906,10 +802,10 @@ export async function appendSalesQuoteCarrierPage(input: {
   }
 
   const dataY = y - headerH - 18;
-  drawText(page, String(carrierName), headers[0].x + 6, dataY, bold, 9, BLACK, {
+  drawText(page, carrierName, headers[0].x + 6, dataY, bold, 9, BLACK, {
     maxWidth: headers[0].w - 10,
   });
-  drawText(page, String(serviceLabel), headers[1].x + 6, dataY, font, 8, BLACK, {
+  drawText(page, serviceLabel, headers[1].x + 6, dataY, font, 8, BLACK, {
     maxWidth: headers[1].w - 10,
   });
   drawText(page, transit, headers[2].x + headers[2].w / 2, dataY, font, 8, BLACK, {
@@ -917,7 +813,7 @@ export async function appendSalesQuoteCarrierPage(input: {
   });
   drawText(
     page,
-    money(freightAmount),
+    moneyUsd(freightAmount),
     headers[3].x + headers[3].w - 6,
     dataY,
     bold,
@@ -928,7 +824,6 @@ export async function appendSalesQuoteCarrierPage(input: {
 
   y -= tableH + 16;
 
-  // Shipment summary
   page.drawRectangle({
     x: MARGIN_X,
     y: y - 18,
@@ -940,9 +835,9 @@ export async function appendSalesQuoteCarrierPage(input: {
   y -= 28;
 
   const summaryRows: Array<[string, string]> = [
-    ["Merchandise total (page 1)", money(merchandiseTotal)],
-    ["Freight / carrier", money(freightAmount)],
-    ["Quote total with freight", money(merchandiseTotal + freightAmount)],
+    ["Merchandise total (page 1)", moneyUsd(merchandiseTotal)],
+    ["Freight / carrier", moneyUsd(freightAmount)],
+    ["Quote total with freight", moneyUsd(merchandiseTotal + freightAmount)],
     ["Est. pallets", Number(quote.palletCount || 0).toFixed(2)],
     [
       "Est. weight",

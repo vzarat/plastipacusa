@@ -13,7 +13,7 @@ export function quoteZipOnlyFreight(quote: SalesQuoteRecord): boolean {
 export function freightNoteLinesForLetter(quote: SalesQuoteRecord): string[] {
   const zipOnly = quoteZipOnlyFreight(quote);
   return [
-    "Freight / carrier quote is attached on page 2 of this PDF.",
+    "Freight / carrier quote continues on page 2 in this same Carta style.",
     "The carrier is an independent third party (not Plastipac). We can work with another carrier;",
     "we only recommend the option returned by our ecommerce system via Warp.",
     ...(zipOnly

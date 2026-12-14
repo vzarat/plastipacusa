@@ -192,7 +192,7 @@ export function AdminQuoteDetailView({
             {current.freightSummary?.mode === "customer_arranged"
               ? "PDF: mercancía. Carrier externo / recomendación Warp; el cliente puede usar otro."
               : quoteHasFreightOnPdf(current)
-                ? "PDF: mercancía + hoja carrier (logo). Carrier externo vía Warp; dirección incompleta puede variar el precio."
+                ? "PDF: mercancía + hoja carrier en el mismo estilo (Clásica o Carta). Carrier externo vía Warp."
                 : "PDF: mercancía. Tax/shipping al checkout si no hay flete cotizado."}
           </p>
           <div className="pt-3 border-t border-slate-100 space-y-2">
