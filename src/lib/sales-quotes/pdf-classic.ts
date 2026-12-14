@@ -6,6 +6,7 @@ import {
   type PDFPage,
 } from "pdf-lib";
 import { QUOTE_LOGO_DATA_URI } from "./logo-data";
+import { freightCarrierDisclaimerLines } from "./freight-disclaimer";
 import { appendSalesQuoteCarrierPage, quoteHasCarrierSheet } from "./pdf";
 import { quoteMerchandiseTotal } from "./totals";
 import type { SalesQuoteRecord } from "./types";
@@ -484,18 +485,22 @@ export async function buildSalesQuoteClassicPdfBuffer(input: {
   }
   y -= boxH + 14;
 
-  // Notice
+  // Notice — same freight language as letter template when carrier is attached
   const noticeLines = hasFreight
     ? [
-        "Freight is quoted on this sheet (carrier detail on page 2 when attached).",
-        "Sales tax may still be calculated at checkout depending on the customer.",
+        "Freight / carrier quote is on page 2 (same sheet for Clásica and Carta).",
+        ...freightCarrierDisclaimerLines(quote).slice(1),
       ]
     : [
         "Product pricing only. Sales tax and shipping are calculated at checkout.",
         "Freight is quoted through multiple carriers on our site, so rates depend on",
         "destination and the service you select.",
       ];
-  const noticeH = 28 + noticeLines.length * 10;
+  const noticeWrapped: string[] = [];
+  for (const line of noticeLines) {
+    noticeWrapped.push(...wrapText(line, font, 7.5, CONTENT_WIDTH - 18));
+  }
+  const noticeH = 28 + noticeWrapped.length * 10;
   page.drawRectangle({
     x: MARGIN_X,
     y: y - noticeH,
@@ -505,9 +510,9 @@ export async function buildSalesQuoteClassicPdfBuffer(input: {
     borderColor: ROW_BORDER,
     borderWidth: 1,
   });
-  drawText(page, "Shipping & tax", MARGIN_X + 9, y - 14, bold, 8, SKY);
+  drawText(page, "Shipping & tax / carrier", MARGIN_X + 9, y - 14, bold, 8, SKY);
   let nY = y - 26;
-  for (const line of noticeLines) {
+  for (const line of noticeWrapped) {
     drawText(page, line, MARGIN_X + 9, nY, font, 7.5, MUTED, {
       maxWidth: CONTENT_WIDTH - 18,
     });
@@ -547,7 +552,7 @@ export async function buildSalesQuoteClassicPdfBuffer(input: {
   );
 
   if (quoteHasCarrierSheet(quote)) {
-    appendSalesQuoteCarrierPage({
+    await appendSalesQuoteCarrierPage({
       pdf,
       quote,
       font,

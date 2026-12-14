@@ -22,6 +22,16 @@ function money(amount: number) {
   })}`;
 }
 
+function quoteHasFreightOnPdf(quote: SalesQuoteRecord) {
+  const mode = quote.freightSummary?.mode || "none";
+  return (
+    mode === "warp_ltl" ||
+    mode === "free_local" ||
+    mode === "manual" ||
+    Number(quote.shippingAmount || 0) > 0
+  );
+}
+
 export function AdminQuoteDetailView({
   quote,
   acceptUrl,
@@ -180,8 +190,10 @@ export function AdminQuoteDetailView({
           ) : null}
           <p className="text-[11px] text-slate-500 pt-1">
             {current.freightSummary?.mode === "customer_arranged"
-              ? "PDF shows merchandise + Warp freight suggestion (not billed by Plastipac)."
-              : "PDF shows merchandise only. Tax and shipping are calculated at checkout."}
+              ? "PDF: mercancía. Carrier externo / recomendación Warp; el cliente puede usar otro."
+              : quoteHasFreightOnPdf(current)
+                ? "PDF: mercancía + hoja carrier (logo). Carrier externo vía Warp; dirección incompleta puede variar el precio."
+                : "PDF: mercancía. Tax/shipping al checkout si no hay flete cotizado."}
           </p>
           <div className="pt-3 border-t border-slate-100 space-y-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">

@@ -755,11 +755,12 @@ export function AdminQuoteForm({
 
         {freightArrangement === "plastipac" ? (
           <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 leading-relaxed">
-            Sin dirección específica (calle / ciudad), la cotización de flete es
-            genérica por ZIP y <span className="font-bold">puede variar</span> al
-            confirmar el envío. Ese ajuste{" "}
-            <span className="font-bold">no corre por nuestra parte</span> — el
-            cliente asume la diferencia si el carrier cambia el precio.
+            El carrier es <span className="font-bold">externo</span> a Plastipac
+            (terceros). Podemos trabajar con otro; solo{" "}
+            <span className="font-bold">recomendamos</span> el que regresa nuestro
+            ecommerce vía Warp. Sin dirección exacta (ZIP incompleto), el carrier y
+            el precio <span className="font-bold">pueden variar</span> — esa
+            diferencia no corre por nuestra parte.
           </p>
         ) : null}
 
