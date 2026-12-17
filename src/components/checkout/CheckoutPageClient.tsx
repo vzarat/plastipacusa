@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronDown, Loader2 } from "lucide-react";
 import { CheckoutTrustFooter } from "@/components/checkout/CheckoutTrustFooter";
+import { DecemberYearEndOrderNotice } from "@/components/checkout/DecemberYearEndOrderNotice";
 import { toast } from "sonner";
 import { presentPackageLabel } from "@/lib/products";
 import { formatBoxPriceEquation, handCartQuote } from "@/lib/pricing";
@@ -443,6 +444,8 @@ function CheckoutPageInner({
           <Link href="/products">Back to catalog</Link>
         </Button>
       </div>
+
+      <DecemberYearEndOrderNotice className="mb-6" />
 
       <div className="mb-8 rounded-3xl border border-slate-200 bg-white px-4 py-5 shadow-sm sm:px-6">
         <CheckoutStepper
